@@ -1,105 +1,232 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type ScaleLine from 'ol/control/ScaleLine';
 import type OlMap from 'ol/Map';
-import type React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRINT_LABELS } from '../../config/map';
+import { MapExportError, type exportPrintMap } from '../../map/exportMap';
 import { initialMapState, useMapStore } from '../../store/useMapStore';
-import PrintModal, { PrintSheet } from './PrintModal';
+import PrintModal from './PrintModal';
 
-const IMAGE = 'data:image/png;base64,iVBORw0KGgo=';
+const DIALOG_ID = 'imprimer-la-carte';
 
-function fakeMap(): OlMap {
-  return {
-    getAllLayers: () => [],
+/** Preview map stand-in: OpenLayers cannot draw in jsdom. */
+function fakePreview() {
+  const controls: unknown[] = [];
+  const scaleControl = { name: 'scale' } as unknown as ScaleLine;
+  controls.push(scaleControl);
+  const previewMap = {
+    setTarget: vi.fn(),
+    dispose: vi.fn(),
+    updateSize: vi.fn(),
+    getControls: () => ({ getArray: () => controls }),
+    addControl: vi.fn((control: unknown) => controls.push(control)),
+    removeControl: vi.fn((control: unknown) => controls.splice(controls.indexOf(control), 1)),
   } as unknown as OlMap;
+  return { previewMap, scaleControl, controls };
 }
 
-/** The DSFR modal is a closed `<dialog>` (hidden for the accessibility tree): open it as the DSFR script would. */
-function renderOpen(ui: React.ReactElement) {
-  const result = render(ui);
-  document.getElementById('imprimer-la-carte')?.setAttribute('open', '');
-  return result;
-}
+type RunExport = typeof exportPrintMap;
 
-describe('PrintSheet', () => {
-  it('imprime le titre, l’image de la carte, les sources et la date', () => {
-    render(
-      <PrintSheet
-        title="Carte des sols"
-        image={IMAGE}
-        sources={['IGN – Géoplateforme', 'GIS Sol – INRAE']}
-        date="05/11/2026"
-      />,
-    );
-    const sheet = document.querySelector('.map-print-sheet');
-    expect(sheet).toHaveTextContent('Carte des sols');
-    expect(sheet?.querySelector('img')).toHaveAttribute('src', IMAGE);
-    expect(sheet).toHaveTextContent('Sources : IGN – Géoplateforme ; GIS Sol – INRAE.');
-    expect(sheet).toHaveTextContent('Imprimé le 05/11/2026');
+/** Renders the dialog and opens it as the DSFR script would (`open` attribute, `dsfr.disclose`). */
+async function renderOpen(runExport: RunExport = vi.fn().mockResolvedValue('carte-des-sols.png')) {
+  const preview = fakePreview();
+  const createPreview = vi.fn(() => preview);
+  render(<PrintModal createPreview={createPreview} runExport={runExport} />);
+  const dialog = document.getElementById(DIALOG_ID);
+  dialog?.setAttribute('open', '');
+  act(() => {
+    dialog?.dispatchEvent(new Event('dsfr.disclose'));
   });
-});
+  await waitFor(() => expect(createPreview).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: PRINT_LABELS.validate })).toBeEnabled(),
+  );
+  return { preview, createPreview, dialog, runExport };
+}
 
 describe('PrintModal', () => {
   beforeEach(() => {
-    useMapStore.setState({ ...initialMapState, map: fakeMap() });
+    useMapStore.setState({ ...initialMapState, map: {} as OlMap });
   });
   afterEach(() => {
     useMapStore.setState(initialMapState);
   });
 
-  it('propose un titre modifiable et deux actions', () => {
-    renderOpen(<PrintModal renderImage={() => Promise.resolve(IMAGE)} print={() => {}} />);
+  it('propose les options du guichet avec leurs valeurs par défaut', async () => {
+    await renderOpen();
+    expect(screen.getByRole('heading', { name: PRINT_LABELS.title })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: PRINT_LABELS.layout })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: PRINT_LABELS.orientation.portrait })).toBeChecked();
+    expect(
+      screen.getByRole('radio', { name: PRINT_LABELS.orientation.landscape }),
+    ).not.toBeChecked();
+    const dimensions = screen.getByRole('combobox', { name: PRINT_LABELS.dimensions });
+    expect(dimensions).toHaveValue('A4');
+    expect(
+      Array.from((dimensions as HTMLSelectElement).options).map((option) => option.text),
+    ).toEqual([
+      'A4 – 210 × 297 mm',
+      'A3 – 297 × 420 mm',
+      'A2 – 420 × 594 mm',
+      'A1 – 594 × 841 mm',
+      'A0 – 841 × 1189 mm',
+      'A5 – 148 × 210 mm',
+      'B4 – 250 × 353 mm',
+      'B5 – 176 × 250 mm',
+    ]);
+    expect(screen.getByRole('combobox', { name: PRINT_LABELS.margin })).toHaveValue('5');
     expect(screen.getByRole('textbox', { name: PRINT_LABELS.titleLabel })).toHaveValue(
       PRINT_LABELS.defaultTitle,
     );
-    expect(screen.getByRole('button', { name: PRINT_LABELS.download })).toBeEnabled();
-    expect(screen.getByRole('button', { name: PRINT_LABELS.print })).toBeEnabled();
+    expect(screen.getByRole('group', { name: PRINT_LABELS.elements })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: PRINT_LABELS.hideTitle })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: PRINT_LABELS.hideScale })).not.toBeChecked();
+    const format = screen.getByRole('combobox', { name: PRINT_LABELS.exportFormat });
+    expect(format).toHaveValue('PNG');
+    expect(Array.from((format as HTMLSelectElement).options).map((option) => option.value)).toEqual(
+      ['PNG', 'JPEG', 'PDF'],
+    );
+    const preview = screen.getByRole('region', { name: PRINT_LABELS.preview });
+    expect(preview).toHaveAccessibleDescription(PRINT_LABELS.previewHint);
+    expect(preview).toHaveAttribute('tabindex', '0');
   });
 
-  it('rend l’image puis ouvre l’impression sur la feuille d’impression, retirée après', async () => {
+  it('crée l’aperçu depuis la carte à l’ouverture et le libère à la fermeture', async () => {
+    const { preview, createPreview, dialog } = await renderOpen();
+    expect(createPreview).toHaveBeenCalledWith(
+      screen.getByRole('region', { name: PRINT_LABELS.preview }),
+      useMapStore.getState().map,
+    );
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.conceal'));
+    });
+    await waitFor(() => expect(preview.previewMap.dispose).toHaveBeenCalledTimes(1));
+    expect(preview.previewMap.setTarget).toHaveBeenCalledWith(undefined);
+    expect(screen.getByRole('button', { name: PRINT_LABELS.validate })).toBeDisabled();
+  });
+
+  it('libère l’aperçu quand la fenêtre est démontée', async () => {
+    const { preview } = await renderOpen();
+    cleanup();
+    expect(preview.previewMap.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('n’a pas d’aperçu sans carte : le bouton reste désactivé', async () => {
+    useMapStore.setState({ ...initialMapState, map: null });
+    const createPreview = vi.fn(() => fakePreview());
+    render(<PrintModal createPreview={createPreview} runExport={vi.fn()} />);
+    act(() => {
+      const dialog = document.getElementById(DIALOG_ID);
+      dialog?.setAttribute('open', '');
+      dialog?.dispatchEvent(new Event('dsfr.disclose'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(createPreview).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: PRINT_LABELS.validate })).toBeDisabled();
+  });
+
+  it('met à jour l’aperçu : orientation, marge, titre et échelle', async () => {
     const user = userEvent.setup();
-    const print = vi.fn();
-    const renderImage = vi.fn().mockResolvedValue(IMAGE);
-    renderOpen(<PrintModal renderImage={renderImage} print={print} />);
+    const { preview } = await renderOpen();
+    const paper = document.querySelector<HTMLElement>('.print-modal__paper');
+    const page = document.querySelector<HTMLElement>('.print-modal__page');
+    expect(paper?.style.aspectRatio).toBe('210 / 297');
+    expect(page?.style.padding).toBe(`${(5 / 210) * 100}%`);
+    expect(document.querySelector('.print-modal__title')).toHaveTextContent(
+      PRINT_LABELS.defaultTitle,
+    );
+
+    await user.click(screen.getByText(PRINT_LABELS.orientation.landscape));
+    expect(screen.getByRole('radio', { name: PRINT_LABELS.orientation.landscape })).toBeChecked();
+    expect(paper?.style.aspectRatio).toBe('297 / 210');
+
+    await user.selectOptions(screen.getByRole('combobox', { name: PRINT_LABELS.margin }), '10');
+    expect(page?.style.padding).toBe(`${(10 / 297) * 100}%`);
+
     const title = screen.getByRole('textbox', { name: PRINT_LABELS.titleLabel });
     await user.clear(title);
     await user.type(title, 'Loiret');
-    await user.click(screen.getByRole('button', { name: PRINT_LABELS.print }));
-    await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
-    expect(renderImage).toHaveBeenCalledWith(useMapStore.getState().map);
-    const sheet = document.body.querySelector('.map-print-sheet');
-    expect(sheet).toHaveTextContent('Loiret');
-    window.dispatchEvent(new Event('afterprint'));
-    await waitFor(() => expect(document.body.querySelector('.map-print-sheet')).toBeNull());
+    expect(document.querySelector('.print-modal__title')).toHaveTextContent('Loiret');
+
+    await user.click(screen.getByText(PRINT_LABELS.hideTitle));
+    expect(title).toBeDisabled();
+    expect(document.querySelector('.print-modal__title')).toBeNull();
+
+    expect(preview.controls).toContain(preview.scaleControl);
+    await user.click(screen.getByText(PRINT_LABELS.hideScale));
+    expect(preview.previewMap.removeControl).toHaveBeenCalledWith(preview.scaleControl);
+    expect(preview.controls).not.toContain(preview.scaleControl);
+    await user.click(screen.getByText(PRINT_LABELS.hideScale));
+    expect(preview.previewMap.addControl).toHaveBeenCalledWith(preview.scaleControl);
   });
 
-  it('télécharge l’image en PNG sous le nom du titre', async () => {
+  it('exporte avec les options choisies et annonce la réussite, la fenêtre restant ouverte', async () => {
     const user = userEvent.setup();
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    const downloads: string[] = [];
-    click.mockImplementation(function (this: HTMLAnchorElement) {
-      downloads.push(this.download);
-    });
-    renderOpen(<PrintModal renderImage={() => Promise.resolve(IMAGE)} print={() => {}} />);
-    await user.click(screen.getByRole('button', { name: PRINT_LABELS.download }));
-    await waitFor(() => expect(downloads).toEqual(['carte-des-sols.png']));
-    click.mockRestore();
-  });
-
-  it('signale l’échec du rendu de l’image', async () => {
-    const user = userEvent.setup();
-    renderOpen(
-      <PrintModal renderImage={() => Promise.reject(new Error('tainted'))} print={() => {}} />,
+    let finish: (name: string) => void = () => {};
+    const runExport = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
     );
-    await user.click(screen.getByRole('button', { name: PRINT_LABELS.print }));
-    expect(await screen.findByText(PRINT_LABELS.exportFailed)).toBeInTheDocument();
-    expect(document.body.querySelector('.map-print-sheet')).toBeNull();
+    const { preview, dialog } = await renderOpen(runExport);
+    await user.selectOptions(screen.getByRole('combobox', { name: PRINT_LABELS.dimensions }), 'A3');
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: PRINT_LABELS.exportFormat }),
+      'PDF',
+    );
+    await user.click(screen.getByText(PRINT_LABELS.hideTitle));
+    const button = screen.getByRole('button', { name: PRINT_LABELS.validate });
+    await user.click(button);
+    expect(runExport).toHaveBeenCalledWith(preview.previewMap, {
+      orientation: 'portrait',
+      paper: 'A3',
+      marginMm: 5,
+      title: '',
+      showScale: true,
+      format: 'PDF',
+      fileTitle: PRINT_LABELS.defaultTitle,
+    });
+    expect(button).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(PRINT_LABELS.busy);
+    act(() => finish('carte-des-sols.pdf'));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PRINT_LABELS.success));
+    expect(button).toBeEnabled();
+    expect(dialog).toHaveAttribute('open');
   });
 
-  it('désactive les actions sans carte', () => {
-    useMapStore.setState({ ...initialMapState, map: null });
-    renderOpen(<PrintModal renderImage={() => Promise.resolve(IMAGE)} print={() => {}} />);
-    expect(screen.getByRole('button', { name: PRINT_LABELS.print })).toBeDisabled();
+  it('explique l’échec : message de l’export, sinon le cas des données importées', async () => {
+    const user = userEvent.setup();
+    const runExport = vi
+      .fn<RunExport>()
+      .mockRejectedValueOnce(new MapExportError('la carte ne s’est pas affichée à temps.'))
+      .mockRejectedValueOnce(new DOMException('Tainted canvases', 'SecurityError'));
+    await renderOpen(runExport);
+    const button = screen.getByRole('button', { name: PRINT_LABELS.validate });
+    await user.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `${PRINT_LABELS.error} : la carte ne s’est pas affichée à temps.`,
+    );
+    await user.click(button);
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        `${PRINT_LABELS.error} : ${PRINT_LABELS.exportFailed}`,
+      ),
+    );
+  });
+
+  it('efface le résultat précédent à la réouverture', async () => {
+    const user = userEvent.setup();
+    const { dialog } = await renderOpen();
+    await user.click(screen.getByRole('button', { name: PRINT_LABELS.validate }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(PRINT_LABELS.success));
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.conceal'));
+    });
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.disclose'));
+    });
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 });

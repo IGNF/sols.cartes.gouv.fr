@@ -12,8 +12,8 @@
  * M6: a canvas on 20 fresh loads (D-carto-1) and the side panel closed by default at 375 px.
  * M7: header v1 (brand), compact footer, map width and no page scroll, controls in both themes.
  * M8: the geopf-extensions tool set (every button named and operable, a distance measured, a WMS import of
- * GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2, feature info on a sols layer, legends), the print sheet
- * with the same layers, the print dialog (PNG download, print sheet); mobile tools through « Afficher tous les outils ».
+ * GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2, feature info on a sols layer, legends), the print dialog (guichet's
+ * export modal: preview, PNG, JPEG and PDF downloads); mobile tools through « Afficher tous les outils ».
  * M11: axe at 375 px in the dark theme with the page idle (pointer off the header) and with the pointer on the
  * header brand block (no DSFR « Menu » button since the compact header, QUESTIONS M-5).
  * M13: the expandable footer (« Haut de page » expands it, the page scrolls, the map keeps ≥ 70 % of the
@@ -723,15 +723,6 @@ const TOOL_BUTTONS = [
   });
   const page = await context.newPage();
   const consoleReport = watchConsole(page);
-  let prints = 0;
-  await page.exposeFunction('reportPrint', () => {
-    prints += 1;
-  });
-  await page.addInitScript(() => {
-    window.print = () => {
-      (window as unknown as { reportPrint: () => void }).reportPrint();
-    };
-  });
   await page.goto(url, { waitUntil: 'load' });
   const toolsLoaded = await page
     .locator('[id^="GPcontrolList-"]')
@@ -817,22 +808,35 @@ const TOOL_BUTTONS = [
     'légendes : bouton de dépliage nommé',
   );
   await page.getByRole('button', { name: 'Légende', exact: true }).click();
-  // Print: PNG download and the print sheet.
+  // Print (guichet's export modal): the preview map is drawn, then one download per format.
   await page.getByRole('button', { name: PRINT_LABELS.button, exact: true }).click();
-  await page.waitForTimeout(400);
-  const download = page.waitForEvent('download', { timeout: 20_000 }).catch(() => null);
-  await page.getByRole('button', { name: PRINT_LABELS.download }).click();
-  const file = await download;
-  check(
-    file?.suggestedFilename() === 'carte-des-sols.png',
-    'impression : téléchargement PNG de la carte',
-  );
-  await page.getByRole('button', { name: PRINT_LABELS.print }).click();
-  await page.waitForTimeout(1500);
-  check(
-    prints === 1 && (await page.locator('.map-print-sheet img').count()) === 1,
-    'impression : la feuille d’impression (titre, image, sources) est produite et window.print appelé',
-  );
+  const previewDrawn = await page
+    .locator('.print-modal__map canvas')
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  check(previewDrawn, 'impression : l’aperçu de la carte est dessiné dans la fenêtre');
+  const formats = page.getByRole('combobox', { name: PRINT_LABELS.exportFormat });
+  for (const [format, extension] of [
+    ['PNG', 'png'],
+    ['JPEG', 'jpeg'],
+    ['PDF', 'pdf'],
+  ] as const) {
+    await formats.selectOption(format);
+    const download = page.waitForEvent('download', { timeout: 30_000 }).catch(() => null);
+    await page.getByRole('button', { name: PRINT_LABELS.validate }).click();
+    const file = await download;
+    check(
+      file?.suggestedFilename() === `carte-des-sols.${extension}`,
+      `impression : téléchargement ${format} de la carte (${file?.suggestedFilename() ?? 'aucun'})`,
+    );
+    await page
+      .locator('.print-modal__status')
+      .getByText(PRINT_LABELS.success)
+      .waitFor({ timeout: 10_000 })
+      .catch(() => {});
+  }
   await page.keyboard.press('Escape');
   const { messages, notes } = consoleReport();
   check(messages.length === 0, `outils : console vide${notes} ${messages.join(' | ')}`);

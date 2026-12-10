@@ -1,34 +1,122 @@
-import type OlMap from 'ol/Map';
+import OlMap from 'ol/Map';
 import { unByKey } from 'ol/Observable';
-import { PRINT_RENDER_TIMEOUT_MS } from '../config/map';
+import View from 'ol/View';
+import ScaleLine from 'ol/control/ScaleLine';
+import type BaseLayer from 'ol/layer/Base';
+import LayerGroup from 'ol/layer/Group';
+import ImageLayer from 'ol/layer/Image';
+import TileLayer from 'ol/layer/Tile';
+import VectorLayer from 'ol/layer/Vector';
+import VectorTileLayer from 'ol/layer/VectorTile';
+import {
+  PRINT_JPEG_QUALITY,
+  PRINT_PAPER_SIZES_MM,
+  PRINT_RENDER_TIMEOUT_MS,
+  PRINT_RESOLUTION_DPI,
+  type PrintFormat,
+  type PrintOrientation,
+  type PrintPaperSize,
+} from '../config/map';
+import { createMapInteractions } from './interactions';
 
 /**
- * Renders the map into one PNG (data URL), composing the canvas of every layer with its opacity and
- * transform, as the OpenLayers "export map" example does. Rejects when a canvas is tainted (a tile served
- * without CORS, e.g. some imported services), the map has no size, or a tile is still loading after
- * `timeoutMs`.
+ * Print export, ported from guichet-collaboratif (`exportMapUtils.ts`): a preview map cloned from the main
+ * map, then a page canvas (margins, title band, map, scale bar) saved as PNG, JPEG or PDF (pdf-lib).
  */
-export function exportMapImage(map: OlMap, timeoutMs = PRINT_RENDER_TIMEOUT_MS): Promise<string> {
+
+/** An export failure whose message is meant for the user (French, starts lower case: shown after a colon). */
+export class MapExportError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MapExportError';
+  }
+}
+
+/** Class of the preview's scale line (its `-inner` element is read back for the printed scale bar). */
+export const PRINT_SCALE_LINE_CLASS = 'print-preview-scale-line';
+
+/**
+ * Drawing of the printed page, in millimetres of paper (guichet draws them in screen pixels or in
+ * fractions of an A4 width; physical sizes keep them the same on every paper size).
+ */
+export const PRINT_DRAWING = {
+  titleHeightMm: 10,
+  titleFontMm: 5,
+  titleSeparatorMm: 0.4,
+  scaleBarHeightMm: 6,
+  scaleBarFontMm: 3.5,
+  scaleBarPaddingMm: 1.5,
+  scaleBarOffsetXMm: 5,
+  scaleBarOffsetYMm: 8,
+  scaleBarLineMm: 0.3,
+  /** Scale bar width when the preview's one cannot be read (fraction of the map width). */
+  scaleBarFallbackWidth: 0.15,
+  paperColor: 'rgb(255, 255, 255)',
+  titleColor: 'rgb(22, 22, 22)',
+  titleSeparatorColor: 'rgb(0, 0, 0)',
+  scaleBarBackground: 'rgba(255, 255, 255, 0.85)',
+  scaleBarStroke: 'rgb(51, 51, 51)',
+  scaleBarText: 'rgb(34, 34, 34)',
+} as const;
+
+const MIME_TYPES: Record<PrintFormat, string> = {
+  PNG: 'image/png',
+  JPEG: 'image/jpeg',
+  PDF: 'application/pdf',
+};
+const FILE_EXTENSIONS: Record<PrintFormat, string> = { PNG: 'png', JPEG: 'jpeg', PDF: 'pdf' };
+const MM_PER_INCH = 25.4;
+const POINTS_PER_INCH = 72;
+
+/** Paper size in millimetres, width first, for the orientation. */
+export function paperSizeMm(
+  paper: PrintPaperSize,
+  orientation: PrintOrientation,
+): [number, number] {
+  const [width, height] = PRINT_PAPER_SIZES_MM[paper];
+  return orientation === 'landscape' ? [height, width] : [width, height];
+}
+
+/** Paper size in output pixels (PRINT_RESOLUTION_DPI times the screen pixel ratio, as guichet). */
+export function paperSizePx(
+  paper: PrintPaperSize,
+  orientation: PrintOrientation,
+  pixelRatio: number,
+): [number, number] {
+  const pxPerMm = (PRINT_RESOLUTION_DPI / MM_PER_INCH) * pixelRatio;
+  const [width, height] = paperSizeMm(paper, orientation);
+  return [Math.round(width * pxPerMm), Math.round(height * pxPerMm)];
+}
+
+/**
+ * Renders a map into one canvas, composing the canvas of every layer with its opacity and transform, as
+ * the OpenLayers "export map" example does. Rejects when the map has no size or a tile is still loading
+ * after `timeoutMs` (the GPF can accept a tile request and never answer).
+ */
+export function renderMapCanvas(
+  map: OlMap,
+  timeoutMs = PRINT_RENDER_TIMEOUT_MS,
+): Promise<HTMLCanvasElement> {
   const viewport = map.getViewport();
   return new Promise((resolve, reject) => {
     if (!viewport) {
-      reject(new Error('La carte n’est pas affichée.'));
+      reject(new MapExportError('la carte n’est pas affichée.'));
       return;
     }
     const timer = setTimeout(() => {
       unByKey(listener);
-      reject(new Error('La carte ne s’est pas affichée à temps.'));
+      reject(new MapExportError('la carte ne s’est pas affichée à temps.'));
     }, timeoutMs);
     const listener = map.once('rendercomplete', () => {
       clearTimeout(timer);
       try {
         const [width, height] = map.getSize() ?? [];
-        if (!width || !height) throw new Error('La carte n’a pas de taille.');
+        if (!width || !height) throw new MapExportError('la carte n’a pas de taille.');
         const target = document.createElement('canvas');
         target.width = width;
         target.height = height;
         const context = target.getContext('2d');
-        if (!context) throw new Error('Le navigateur ne fournit pas de canvas 2D.');
+        if (!context) throw new MapExportError('le navigateur ne fournit pas de canvas 2D.');
         viewport
           .querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer')
           .forEach((canvas) => {
@@ -55,7 +143,7 @@ export function exportMapImage(map: OlMap, timeoutMs = PRINT_RENDER_TIMEOUT_MS):
           });
         context.globalAlpha = 1;
         context.setTransform(1, 0, 0, 1, 0, 0);
-        resolve(target.toDataURL('image/png'));
+        resolve(target);
       } catch (error) {
         reject(error instanceof Error ? error : new Error(String(error)));
       }
@@ -64,42 +152,237 @@ export function exportMapImage(map: OlMap, timeoutMs = PRINT_RENDER_TIMEOUT_MS):
   });
 }
 
-/** Plain text of an attribution (OpenLayers attributions are HTML snippets): parsed, never regex-stripped. */
-function attributionText(html: string): string {
-  return (
-    new DOMParser()
-      .parseFromString(html, 'text/html')
-      .body.textContent?.replace(/\s+/g, ' ')
-      .trim() ?? ''
-  );
-}
-
-/** Attributions of the visible layers, as plain text, without duplicates ("Sources" of a printed map). */
-export function mapSources(map: OlMap): string[] {
-  const sources = new Set<string>();
-  for (const layer of map.getAllLayers()) {
-    if (!layer.getVisible()) continue;
-    const attributions = layer.getSource()?.getAttributions();
-    // OpenLayers normalises attributions to a function of the frame state; ours ignore it.
-    const value =
-      typeof attributions === 'function' ? attributions(undefined as never) : attributions;
-    const list = Array.isArray(value) ? value : value ? [value] : [];
-    for (const html of list) {
-      const text = attributionText(String(html));
-      if (text) sources.add(text);
-    }
+/** Same layer, same source (tiles are shared with the main map), for the preview map. */
+function cloneLayer(layer: BaseLayer): BaseLayer | null {
+  const common = {
+    opacity: layer.getOpacity(),
+    zIndex: layer.getZIndex(),
+    extent: layer.getExtent(),
+    minZoom: layer.getMinZoom(),
+    maxZoom: layer.getMaxZoom(),
+    minResolution: layer.getMinResolution(),
+    maxResolution: layer.getMaxResolution(),
+  };
+  if (layer instanceof LayerGroup) {
+    const layers = cloneLayers(layer.getLayers().getArray());
+    return layers.length > 0 ? new LayerGroup({ ...common, layers }) : null;
   }
-  return [...sources];
+  if (layer instanceof TileLayer) return new TileLayer({ ...common, source: layer.getSource() });
+  if (layer instanceof VectorTileLayer) {
+    return new VectorTileLayer({
+      ...common,
+      source: layer.getSource() ?? undefined,
+      style: layer.getStyle(),
+    });
+  }
+  if (layer instanceof VectorLayer) {
+    return new VectorLayer({ ...common, source: layer.getSource(), style: layer.getStyle() });
+  }
+  if (layer instanceof ImageLayer) return new ImageLayer({ ...common, source: layer.getSource() });
+  return null;
 }
 
-/** Triggers the download of a data URL under the given file name. */
-export function downloadDataUrl(dataUrl: string, fileName: string): void {
+/** Copies of the visible layers (groups included), in the same order; unknown layer types are left out. */
+export function cloneLayers(layers: BaseLayer[]): BaseLayer[] {
+  return layers
+    .filter((layer) => layer.getVisible())
+    .map(cloneLayer)
+    .filter((layer): layer is BaseLayer => layer !== null);
+}
+
+/**
+ * Preview map of the print dialog: the main map's visible layers and view (centre, zoom, rotation), a
+ * metric scale line and no other control. It can be panned and zoomed (mouse, and keyboard once focused)
+ * to frame the printed map, with the same interactions as the main map.
+ */
+export function createPreviewMap(
+  target: HTMLElement,
+  mainMap: OlMap,
+): { previewMap: OlMap; scaleControl: ScaleLine } {
+  const view = mainMap.getView();
+  const scaleControl = new ScaleLine({ units: 'metric', className: PRINT_SCALE_LINE_CLASS });
+  const previewMap = new OlMap({
+    target,
+    layers: cloneLayers(mainMap.getLayers().getArray()),
+    controls: [scaleControl],
+    interactions: createMapInteractions(target),
+    view: new View({
+      projection: view.getProjection(),
+      center: view.getCenter(),
+      zoom: view.getZoom(),
+      rotation: view.getRotation(),
+      minZoom: view.getMinZoom(),
+      maxZoom: view.getMaxZoom(),
+    }),
+  });
+  return { previewMap, scaleControl };
+}
+
+/** Scale shown on the preview: its text and its width as a fraction of the map width. */
+export interface PrintScaleBar {
+  text: string;
+  widthRatio: number;
+}
+
+/** Reads the preview's scale line (null when it is hidden or not drawn yet). */
+export function readScaleBar(map: OlMap): PrintScaleBar | null {
+  const inner = map
+    .getTargetElement()
+    ?.querySelector<HTMLElement>(`.${PRINT_SCALE_LINE_CLASS}-inner`);
+  const mapWidth = map.getSize()?.[0];
+  if (!inner || !mapWidth) return null;
+  const width = Number.parseFloat(inner.style.width);
+  return {
+    text: inner.textContent ?? '',
+    widthRatio: width > 0 ? width / mapWidth : PRINT_DRAWING.scaleBarFallbackWidth,
+  };
+}
+
+/** What goes on the printed page besides the map. */
+export interface PrintLayout {
+  orientation: PrintOrientation;
+  paper: PrintPaperSize;
+  marginMm: number;
+  /** Title band text; empty: no title band. */
+  title: string;
+  /** Scale bar to draw; null: none. */
+  scaleBar: PrintScaleBar | null;
+}
+
+/** Map area of the page, in output pixels, below the title band and inside the margins. */
+export function mapArea(
+  layout: Omit<PrintLayout, 'scaleBar'>,
+  pixelRatio: number,
+): { pxPerMm: number; paper: [number, number]; x: number; y: number; w: number; h: number } {
+  const paper = paperSizePx(layout.paper, layout.orientation, pixelRatio);
+  const pxPerMm = paper[0] / paperSizeMm(layout.paper, layout.orientation)[0];
+  const margin = Math.round(layout.marginMm * pxPerMm);
+  const title = layout.title.trim() ? Math.round(PRINT_DRAWING.titleHeightMm * pxPerMm) : 0;
+  return {
+    pxPerMm,
+    paper,
+    x: margin,
+    y: margin + title,
+    w: paper[0] - margin * 2,
+    h: paper[1] - margin * 2 - title,
+  };
+}
+
+function drawTitle(
+  context: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  w: number,
+  pxPerMm: number,
+): void {
+  const h = Math.round(PRINT_DRAWING.titleHeightMm * pxPerMm);
+  context.fillStyle = PRINT_DRAWING.titleColor;
+  context.font = `bold ${PRINT_DRAWING.titleFontMm * pxPerMm}px Marianne, Arial, sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, x + w / 2, y + h / 2, w);
+  const separator = Math.max(1, Math.round(PRINT_DRAWING.titleSeparatorMm * pxPerMm));
+  context.fillStyle = PRINT_DRAWING.titleSeparatorColor;
+  context.fillRect(x, y + h - separator, w, separator);
+}
+
+function drawScaleBar(
+  context: CanvasRenderingContext2D,
+  { text, widthRatio }: PrintScaleBar,
+  area: { x: number; y: number; w: number; h: number },
+  pxPerMm: number,
+): void {
+  const mm = (value: number) => value * pxPerMm;
+  const w = area.w * widthRatio;
+  const h = mm(PRINT_DRAWING.scaleBarHeightMm);
+  const pad = mm(PRINT_DRAWING.scaleBarPaddingMm);
+  const x = area.x + mm(PRINT_DRAWING.scaleBarOffsetXMm);
+  const y = area.y + area.h - h - mm(PRINT_DRAWING.scaleBarOffsetYMm);
+  context.fillStyle = PRINT_DRAWING.scaleBarBackground;
+  context.fillRect(x - pad, y - pad, w + pad * 2, h + pad * 2);
+  context.strokeStyle = PRINT_DRAWING.scaleBarStroke;
+  context.lineWidth = mm(PRINT_DRAWING.scaleBarLineMm);
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(x, y + h);
+  context.lineTo(x + w, y + h);
+  context.lineTo(x + w, y);
+  context.stroke();
+  context.fillStyle = PRINT_DRAWING.scaleBarText;
+  context.font = `bold ${mm(PRINT_DRAWING.scaleBarFontMm)}px Arial, sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, x + w / 2, y + h / 2);
+}
+
+/** The printed page: white paper, title band, the map stretched to its area, scale bar. */
+export function composePrintCanvas(
+  mapCanvas: HTMLCanvasElement,
+  layout: PrintLayout,
+  pixelRatio: number,
+): HTMLCanvasElement {
+  const area = mapArea(layout, pixelRatio);
+  const page = document.createElement('canvas');
+  [page.width, page.height] = area.paper;
+  const context = page.getContext('2d');
+  if (!context) throw new MapExportError('le navigateur ne fournit pas de canvas 2D.');
+  context.fillStyle = PRINT_DRAWING.paperColor;
+  context.fillRect(0, 0, page.width, page.height);
+  const title = layout.title.trim();
+  if (title) {
+    const margin = area.x;
+    drawTitle(context, title, margin, margin, area.w, area.pxPerMm);
+  }
+  context.drawImage(mapCanvas, area.x, area.y, area.w, area.h);
+  if (layout.scaleBar) drawScaleBar(context, layout.scaleBar, area, area.pxPerMm);
+  return page;
+}
+
+/** Encodes a canvas; throws (SecurityError) when a tile without CORS tainted it. */
+export function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality?: number,
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) =>
+        blob ? resolve(blob) : reject(new MapExportError('l’image n’a pas pu être encodée.')),
+      type,
+      quality,
+    );
+  });
+}
+
+/** One-page PDF of the paper size, the page drawn as a JPEG over the whole page (guichet). */
+export async function pageToPdf(
+  page: HTMLCanvasElement,
+  paper: PrintPaperSize,
+  orientation: PrintOrientation,
+): Promise<Blob> {
+  const { PDFDocument } = await import('pdf-lib');
+  const toPoints = (mm: number) => (mm / MM_PER_INCH) * POINTS_PER_INCH;
+  const [width, height] = paperSizeMm(paper, orientation);
+  const pdf = await PDFDocument.create();
+  const pdfPage = pdf.addPage([toPoints(width), toPoints(height)]);
+  const jpeg = await canvasToBlob(page, MIME_TYPES.JPEG, PRINT_JPEG_QUALITY);
+  const image = await pdf.embedJpg(new Uint8Array(await jpeg.arrayBuffer()));
+  pdfPage.drawImage(image, { x: 0, y: 0, width: pdfPage.getWidth(), height: pdfPage.getHeight() });
+  const bytes = await pdf.save();
+  return new Blob([new Uint8Array(bytes)], { type: MIME_TYPES.PDF });
+}
+
+/** Triggers the download of a blob under the given file name. */
+export function downloadBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
-  anchor.href = dataUrl;
+  anchor.href = url;
   anchor.download = fileName;
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 /** File-name-safe version of a title ("Carte des sols" → "carte-des-sols"). */
@@ -111,4 +394,41 @@ export function fileSlug(title: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || 'carte';
+}
+
+/** Name of the downloaded file for a title and a format ("carte-des-sols.pdf"). */
+export function exportFileName(title: string, format: PrintFormat): string {
+  return `${fileSlug(title)}.${FILE_EXTENSIONS[format]}`;
+}
+
+export interface PrintExportOptions extends Omit<PrintLayout, 'scaleBar'> {
+  format: PrintFormat;
+  showScale: boolean;
+  /** Name of the file (the title even when the title band is off, as in guichet). */
+  fileTitle: string;
+}
+
+/**
+ * Renders the preview map, lays the page out and downloads it in the chosen format. Resolves with the file
+ * name. A canvas tainted by a tile served without CORS makes the encoding throw (SecurityError).
+ */
+export async function exportPrintMap(
+  previewMap: OlMap,
+  { format, showScale, fileTitle, ...layout }: PrintExportOptions,
+  pixelRatio = window.devicePixelRatio || 1,
+): Promise<string> {
+  const mapCanvas = await renderMapCanvas(previewMap);
+  const scaleBar = showScale ? readScaleBar(previewMap) : null;
+  const page = composePrintCanvas(mapCanvas, { ...layout, scaleBar }, pixelRatio);
+  const blob =
+    format === 'PDF'
+      ? await pageToPdf(page, layout.paper, layout.orientation)
+      : await canvasToBlob(
+          page,
+          MIME_TYPES[format],
+          format === 'JPEG' ? PRINT_JPEG_QUALITY : undefined,
+        );
+  const fileName = exportFileName(fileTitle, format);
+  downloadBlob(blob, fileName);
+  return fileName;
 }
