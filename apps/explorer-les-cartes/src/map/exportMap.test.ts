@@ -1,4 +1,6 @@
+import Collection from 'ol/Collection';
 import ScaleLine from 'ol/control/ScaleLine';
+import type BaseLayer from 'ol/layer/Base';
 import LayerGroup from 'ol/layer/Group';
 import ImageLayer from 'ol/layer/Image';
 import TileLayer from 'ol/layer/Tile';
@@ -21,6 +23,7 @@ import {
   exportPrintMap,
   fileSlug,
   followMainMapLayers,
+  layersShown,
   MapExportError,
   mapArea,
   pageToPdf,
@@ -111,7 +114,7 @@ describe('dimensions du papier', () => {
 });
 
 describe('cloneLayers', () => {
-  it('copie les couches visibles, groupes compris, avec leur source et leur opacité', () => {
+  it('copie les couches, masquées et groupes compris, avec leur source, visibilité et opacité', () => {
     const tileSource = new XYZ();
     const vectorSource = new VectorSource();
     const tile = new TileLayer({ source: tileSource, opacity: 0.5, zIndex: 1 });
@@ -121,16 +124,34 @@ describe('cloneLayers', () => {
       layers: [new ImageLayer({}), new VectorTileLayer({}), new TileLayer({ visible: false })],
     });
     const emptyGroup = new LayerGroup({ layers: [new TileLayer({ visible: false })] });
-    const clones = cloneLayers([tile, hidden, vector, group, emptyGroup]);
-    expect(clones).toHaveLength(3);
-    const [tileClone, vectorClone, groupClone] = clones;
+    const registry = new WeakMap();
+    const clones = cloneLayers([tile, hidden, vector, group, emptyGroup], registry);
+    expect(clones).toHaveLength(5);
+    const [tileClone, hiddenClone, vectorClone, groupClone] = clones;
+    expect(hiddenClone?.getVisible()).toBe(false);
+    expect(registry.get(tile)).toBe(tileClone);
+    expect(registry.get(group)).toBe(groupClone);
     expect(tileClone).toBeInstanceOf(TileLayer);
     expect(tileClone).not.toBe(tile);
     expect((tileClone as TileLayer).getSource()).toBe(tileSource);
     expect(tileClone?.getOpacity()).toBe(0.5);
     expect(tileClone?.getZIndex()).toBe(1);
     expect((vectorClone as VectorLayer).getSource()).toBe(vectorSource);
-    expect((groupClone as LayerGroup).getLayers().getLength()).toBe(2);
+    expect((groupClone as LayerGroup).getLayers().getLength()).toBe(3);
+  });
+});
+
+describe('layersShown', () => {
+  const map = (layers: BaseLayer[]) => ({ getLayers: () => ({ getArray: () => layers }) }) as OlMap;
+
+  it('distingue aucune couche, couches toutes masquées et au moins une couche visible', () => {
+    expect(layersShown(map([]))).toBe('none');
+    expect(layersShown(map([new LayerGroup()]))).toBe('none');
+    expect(layersShown(map([new TileLayer({ visible: false })]))).toBe('hidden');
+    // A visible layer in a hidden group is not shown.
+    const hiddenGroup = new LayerGroup({ visible: false, layers: [new TileLayer()] });
+    expect(layersShown(map([hiddenGroup]))).toBe('hidden');
+    expect(layersShown(map([hiddenGroup, new TileLayer()]))).toBe('visible');
   });
 });
 
@@ -221,43 +242,78 @@ describe('followMainMapLayers', () => {
     vi.unstubAllGlobals();
   });
 
-  /** Main and preview maps without target (no rendering, no ResizeObserver). */
-  function maps(layers: TileLayer[] = []) {
+  /** Main and preview maps without target (no rendering). */
+  function maps(layers: BaseLayer[] = []) {
     const main = new OlMap({ layers, view: new View({ center: [0, 0], zoom: 5 }) });
     const preview = new OlMap({ view: new View({ center: [0, 0], zoom: 5 }) });
     return { main, preview };
   }
-  const sources = (map: OlMap) => map.getAllLayers().map((layer) => layer.getSource());
+  /** Sources of the preview's visible layers (as layersShown reads them). */
+  const shownSources = (map: OlMap) =>
+    map
+      .getAllLayers()
+      .filter((layer) => layer.getVisible())
+      .map((layer) => layer.getSource());
 
   it('ajoute à l’aperçu le fond arrivé après l’ouverture (aperçu resté vide auparavant)', () => {
     const { main, preview } = maps();
-    const stop = followMainMapLayers(preview, main);
+    const changes: string[] = [];
+    const stop = followMainMapLayers(preview, main, (change) => changes.push(change));
     expect(preview.getLayers().getLength()).toBe(0);
     const base = new TileLayer({ source: new XYZ() });
     main.addLayer(base);
-    expect(sources(preview)).toEqual([base.getSource()]);
+    expect(shownSources(preview)).toEqual([base.getSource()]);
     expect(preview.getAllLayers()[0]).not.toBe(base);
+    expect(changes).toEqual(['rebuilt', 'rebuilt']);
     stop();
   });
 
-  it('suit les couches retirées, masquées, réaffichées et leur opacité, groupes compris', () => {
+  it('met à jour en place la copie : visibilité, opacité, zIndex, sans la recréer', () => {
+    const base = new TileLayer({ source: new XYZ() });
+    const overlay = new TileLayer({ source: new XYZ() });
+    const { main, preview } = maps([base, overlay]);
+    const changes: string[] = [];
+    const stop = followMainMapLayers(preview, main, (change) => changes.push(change));
+    const [, overlayCopy] = preview.getAllLayers();
+    overlay.setVisible(false);
+    expect(shownSources(preview)).toEqual([base.getSource()]);
+    overlay.setVisible(true);
+    overlay.setOpacity(0.4);
+    overlay.setZIndex(7);
+    expect(preview.getAllLayers()[1]).toBe(overlayCopy);
+    expect(overlayCopy?.getOpacity()).toBe(0.4);
+    expect(overlayCopy?.getZIndex()).toBe(7);
+    expect(overlayCopy?.getSource()).toBe(overlay.getSource());
+    expect(changes).toEqual(['rebuilt', 'updated', 'updated', 'updated', 'updated']);
+    // A property that does not change the drawing: nothing.
+    overlay.set('title', 'Stocks de carbone');
+    expect(changes).toHaveLength(5);
+    stop();
+  });
+
+  it('recopie sur un changement de structure : retrait, groupe, source, liste du groupe, groupe de la carte', () => {
     const base = new TileLayer({ source: new XYZ() });
     const overlay = new TileLayer({ source: new XYZ() });
     const { main, preview } = maps([base, overlay]);
     const stop = followMainMapLayers(preview, main);
-    expect(sources(preview)).toEqual([base.getSource(), overlay.getSource()]);
-    overlay.setVisible(false);
-    expect(sources(preview)).toEqual([base.getSource()]);
-    overlay.setVisible(true);
-    overlay.setOpacity(0.4);
-    expect(preview.getAllLayers()[1]?.getOpacity()).toBe(0.4);
     main.removeLayer(base);
-    expect(sources(preview)).toEqual([overlay.getSource()]);
+    expect(shownSources(preview)).toEqual([overlay.getSource()]);
     const inGroup = new TileLayer({ source: new XYZ() });
     const group = new LayerGroup();
     main.addLayer(group);
     group.getLayers().push(inGroup);
-    expect(sources(preview)).toEqual([overlay.getSource(), inGroup.getSource()]);
+    expect(shownSources(preview)).toEqual([overlay.getSource(), inGroup.getSource()]);
+    const replaced = new XYZ();
+    overlay.setSource(replaced);
+    expect(shownSources(preview)).toEqual([replaced, inGroup.getSource()]);
+    const other = new TileLayer({ source: new XYZ() });
+    group.setLayers(new Collection<BaseLayer>([other]));
+    expect(shownSources(preview)).toEqual([replaced, other.getSource()]);
+    const fresh = new TileLayer({ source: new XYZ() });
+    main.setLayerGroup(new LayerGroup({ layers: [fresh] }));
+    expect(shownSources(preview)).toEqual([fresh.getSource()]);
+    main.addLayer(new TileLayer({ source: new XYZ() }));
+    expect(preview.getAllLayers()).toHaveLength(2);
     stop();
   });
 
@@ -267,16 +323,16 @@ describe('followMainMapLayers', () => {
     const { main, preview } = maps([base]);
     const before = source.getListeners('change')?.length ?? 0;
     const stop = followMainMapLayers(preview, main);
-    const firstClone = preview.getAllLayers()[0];
-    base.setOpacity(0.5);
-    expect(preview.getAllLayers()[0]).not.toBe(firstClone);
-    expect(firstClone?.getSource()).toBeNull();
+    const firstCopy = preview.getAllLayers()[0];
+    main.addLayer(new TileLayer({ source: new XYZ() }));
+    expect(preview.getAllLayers()[0]).not.toBe(firstCopy);
+    expect(firstCopy?.getSource()).toBeNull();
     expect(source.getListeners('change')?.length ?? 0).toBe(before + 1);
-    base.set('title', 'Plan IGN');
-    expect(preview.getAllLayers()).toHaveLength(1);
     stop();
     main.addLayer(new TileLayer({ source: new XYZ() }));
-    expect(preview.getAllLayers()).toHaveLength(1);
+    base.setOpacity(0.2);
+    expect(preview.getAllLayers()).toHaveLength(2);
+    expect(preview.getAllLayers()[0]?.getOpacity()).toBe(1);
   });
 });
 
@@ -515,7 +571,7 @@ describe('exportPrintMap', () => {
     const target = document.createElement('div');
     target.innerHTML = `<div class="${PRINT_SCALE_LINE_CLASS}-inner" style="width: 50px">1 km</div>`;
     const preview = {
-      getLayers: () => ({ getLength: () => 1 }),
+      getLayers: () => ({ getArray: () => [new TileLayer()] }),
       getViewport: () => document.createElement('div'),
       getTargetElement: () => target,
       getSize: () => [200, 300],
@@ -542,7 +598,7 @@ describe('exportPrintMap', () => {
   it('refuse d’exporter un aperçu sans couche (page blanche)', async () => {
     const renderSync = vi.fn();
     const empty = {
-      getLayers: () => ({ getLength: () => 0 }),
+      getLayers: () => ({ getArray: () => [new TileLayer({ visible: false })] }),
       renderSync,
     } as unknown as OlMap;
     await expect(

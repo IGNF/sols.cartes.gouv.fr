@@ -2,6 +2,7 @@ import { useIsModalOpen } from '@codegouvfr/react-dsfr/Modal/useIsModalOpen';
 import type OlMap from 'ol/Map';
 import { unByKey } from 'ol/Observable';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { PRINT_RENDER_TIMEOUT_MS, type PrintPreviewPhase } from '../config/map';
 import { createPreviewMap, type PrintPreview } from '../map/exportMap';
 import { useMapStore } from '../store/useMapStore';
 
@@ -19,8 +20,7 @@ interface UsePrintPreviewOptions {
 export interface PrintPreviewState {
   /** The preview map, null while the modal is closed. */
   previewMap: OlMap | null;
-  /** The preview has drawn at least one layer since its layers last changed: it can be exported. */
-  ready: boolean;
+  phase: PrintPreviewPhase;
   isOpen: boolean;
 }
 
@@ -37,8 +37,11 @@ export default function usePrintPreview(
 ): PrintPreviewState {
   const previewRef = useRef<PrintPreview | null>(null);
   const [previewMap, setPreviewMap] = useState<OlMap | null>(null);
-  /** Preview map that has rendered layers (compared with previewMap: a new preview starts not ready). */
-  const [renderedMap, setRenderedMap] = useState<OlMap | null>(null);
+  /** Phase of a preview map (compared with previewMap: a new preview starts loading). */
+  const [status, setStatus] = useState<{ map: OlMap | null; phase: PrintPreviewPhase }>({
+    map: null,
+    phase: 'loading',
+  });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const destroy = useCallback(() => {
@@ -85,20 +88,58 @@ export default function usePrintPreview(
     }
   }, [previewMap, showScale]);
 
-  // Ready once a render completes with layers; not ready again while its layers are being replaced.
   useEffect(() => {
-    if (!previewMap) return undefined;
-    const layers = previewMap.getLayers();
+    const preview = previewRef.current;
+    if (!previewMap || !preview) return undefined;
+    let phase: PrintPreviewPhase = 'loading';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Layer revision, and the revision of the last frame drawn: OpenLayers fires `rendercomplete` in a
+    // timeout after the frame, so a copy made in between must not count as drawn.
+    let revision = 0;
+    let drawnRevision = -1;
+    const enter = (next: PrintPreviewPhase) => {
+      phase = next;
+      setStatus({ map: previewMap, phase: next });
+    };
+    const load = () => {
+      enter('loading');
+      clearTimeout(timer);
+      // Never stuck: a tile that never answers keeps OpenLayers from completing its render.
+      timer = setTimeout(() => enter('timeout'), PRINT_RENDER_TIMEOUT_MS);
+      previewMap.render();
+    };
+    const evaluate = (change: 'rebuilt' | 'updated') => {
+      revision += 1;
+      if (preview.mainMapLayers() === 'hidden') {
+        clearTimeout(timer);
+        enter('empty');
+      } else if (change === 'rebuilt' || phase === 'empty') {
+        load();
+      } else {
+        // Updated in place (opacity, visibility…): export stays possible, the next render is awaited.
+        previewMap.render();
+      }
+    };
     const keys = [
-      layers.on('change:length', () => setRenderedMap(null)),
-      previewMap.on('rendercomplete', () =>
-        setRenderedMap(layers.getLength() > 0 ? previewMap : null),
-      ),
+      previewMap.on('postrender', () => {
+        drawnRevision = revision;
+      }),
+      previewMap.on('rendercomplete', () => {
+        if (drawnRevision !== revision || preview.mainMapLayers() !== 'visible') return;
+        clearTimeout(timer);
+        enter('ready');
+      }),
     ];
-    // A render may have completed before these listeners: ask for another one.
-    previewMap.render();
-    return () => unByKey(keys);
+    const unsubscribe = preview.onLayersChange(evaluate);
+    // The first copy was made before these listeners.
+    evaluate('rebuilt');
+    return () => {
+      unByKey(keys);
+      unsubscribe();
+      clearTimeout(timer);
+    };
   }, [previewMap]);
 
-  return { previewMap, ready: previewMap !== null && renderedMap === previewMap, isOpen };
+  const phase = previewMap !== null && status.map === previewMap ? status.phase : 'loading';
+  return { previewMap, phase, isOpen };
 }
