@@ -118,3 +118,23 @@ Questions en attente d'une réponse du propriétaire. Chaque entrée : question,
 - Défaut appliqué : (a). M22 n'aggrave pas le cas : sa barre pleine largeur et ses colonnes abaissées ne s'appliquent
   qu'en portrait ; en paysage, la barre reste entre les colonnes avec le libellé « Avancée » visible.
 -> ok 
+## M-10. Mention de source sur les cartes exportées (carto-dev, M26, #116)
+
+- Constat : l'export de la carte (port du modal d'export de guichet-collaboratif) n'ajoute aucune attribution ; guichet n'en imprime pas non plus. L'ancienne feuille d'impression, supprimée, affichait « Sources : IGN – Géoplateforme ; GIS Sol – INRAE. Imprimé le … ».
+- Question : les exports doivent-ils porter une ligne d'attribution GPF / GIS Sol (licence Etalab) ? Une ligne de pied de page sur le canevas de la page est une petite modification.
+- Options : (a) rien, comme guichet ; (b) ligne de pied de page « Sources : IGN – Géoplateforme ; GIS Sol – INRAE » (avec date d'export éventuelle).
+- Défaut appliqué : (a).
+
+## M-11. Résolution de l'export pour les grands formats (carto-dev, M26, #116)
+
+- Constat : comme dans guichet, la carte exportée est le canevas de l'aperçu agrandi à la taille du papier : de A3 à A0 le rendu est flou. En A0 avec un ratio de pixels de 2 (~7 900 × 11 200 px), le canevas dépasse la limite de surface de Safari.
+- Question : garder le comportement de guichet, ou rendre la carte à la résolution cible (et/ou restreindre les plus grands formats) ?
+- Options : (a) comportement de guichet ; (b) rendu à la résolution cible ; (c) (a) ou (b) avec A0 et A1 retirés ou plafonnés.
+- Défaut appliqué : (a).
+
+## M-12. Fermeture du dialogue après l'export (carto-dev, M26, #116)
+
+- Constat : le dialogue reste ouvert après l'export, avec un statut « Export réussi » dans le dialogue, faute de système de toast ici ; guichet ferme le modal et affiche un toast.
+- Question : est-ce acceptable, ou le dialogue doit-il se fermer ?
+- Options : (a) rester ouvert avec le statut (RGAA : statut annoncé) ; (b) fermer le dialogue, avec un statut annoncé ailleurs (à créer).
+- Défaut appliqué : (a).
