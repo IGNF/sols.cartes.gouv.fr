@@ -1465,18 +1465,26 @@ vide. `check:map` : bloc d'impression réécrit (aperçu, un téléchargement pa
   cause (vue et échelle présentes, cible dimensionnée).
 - **Correctif** :
   - `followMainMapLayers` (`src/map/exportMap.ts`, appelé par `createPreviewMap`) : tant que la fenêtre est ouverte, l'aperçu
-    recopie les couches visibles de la carte à chaque ajout ou retrait (groupes compris) et à chaque changement de propriété de
-    dessin (`opacity`, `visible`, `extent`, `zIndex`, résolutions et zooms min/max, `source` ; pas `title`) ; les copies remplacées
-    sont libérées. `createPreviewMap` renvoie `{ previewMap, scaleControl, dispose }` (`dispose` arrête le suivi puis libère).
-  - Export bloqué tant que l'aperçu n'a rien dessiné : `usePrintPreview` renvoie `ready` (un `rendercomplete` avec au moins une
-    couche depuis le dernier changement de la liste ; nouveau rendu demandé à l'abonnement), bouton désactivé sinon, texte
-    « Chargement de l'aperçu de la carte… » sur la feuille et dans la zone `role="status"`. `exportPrintMap` refuse aussi un aperçu
-    sans couche (`MapExportError`).
+    suit les couches de la carte. Toutes sont copiées, masquées comprises (visibilité copiée). Changement de **structure**
+    (couche ou groupe ajouté ou retiré, `source` remplacée, liste d'un groupe remplacée par `setLayers`, groupe de la carte
+    remplacé par `setLayerGroup`) : tout est recopié, copies remplacées libérées. `visible`, `opacity`, `zIndex`, `extent`,
+    résolutions et zooms min/max : la copie correspondante est mise à jour **en place** (pas de nouvelle couche ni de tuiles
+    redemandées, pas de clignotement). `title` et autres propriétés : rien.
+  - `usePrintPreview` renvoie une `phase` : `loading` (pas encore dessiné, ou la carte n'a encore aucune couche), `ready`
+    (dessiné avec au moins une couche visible), `empty` (couches toutes masquées : « Aucune couche n'est affichée sur la carte :
+    affichez-en une pour l'imprimer. »), `timeout` (rien de dessiné après `PRINT_RENDER_TIMEOUT_MS`, 20 s : une tuile ou les
+    capacités ne répondent pas ; « L'aperçu ne s'est pas chargé à temps… Fermez la fenêtre et réessayez plus tard. »). Hors
+    `ready`, export désactivé et message sur la feuille et dans la zone `role="status"`, seulement fenêtre ouverte. Choix pour le
+    délai : un **message** plutôt que réactiver l'export, car `renderMapCanvas` attend le même `rendercomplete` et finirait sur
+    la même erreur 20 s plus tard. Si la tuile répond ensuite, l'aperçu passe à `ready`.
+  - `ready` exige un `rendercomplete` pour une image dessinée **après** le dernier changement de couches : OpenLayers
+    l'émet dans un `setTimeout` après l'image ; le numéro de révision des couches relevé au `postrender` écarte un
+    `rendercomplete` périmé. Une mise à jour en place garde `ready` (l'export attend de toute façon le rendu suivant).
+  - `exportPrintMap` refuse aussi un aperçu sans couche visible (`layersShown`, `MapExportError`).
   - Après correctif : 0 aperçu vide sur 12 ouvertures avec capacités retenues (2,5 à 3 s ; bouton désactivé et texte affiché
     à 600 ms, aperçu dessiné ensuite) et 0 sur 20 sans retenue.
 - **Mise en page** : à partir de 62em (DSFR `lg`), formulaire sur deux colonnes (28rem, champs dans l'ordre, ligne par ligne :
   « Mise en page » | « Dimensions », « Marge » | « Titre », cases | « Format d'export ») sans zone de défilement propre ; aperçu à la
   hauteur de la ligne, au moins `clamp(20rem, 100dvh - 26rem, 40rem)`. Mesuré : rien de coupé ni de défilement à 1280 × 800 et
-  1440 × 900. Sous 62em : aperçu **en premier** (16rem, 24rem dès 48em, `order: -1`), formulaire en une colonne dessous, la fenêtre
-  défile en entier comme toute modale DSFR (375 × 667, 320 × 568). Limite : sous 62em l'ordre de tabulation (formulaire, puis
-  aperçu) diffère de l'ordre visuel.
+  1440 × 900. Sous 62em : formulaire **puis** aperçu réduit (16rem, 24rem dès 48em), dans l'ordre du clavier (RGAA 12.8, comme
+  le guichet) ; la fenêtre défile en entier comme toute modale DSFR (375 × 667, 320 × 568).
