@@ -1,126 +1,265 @@
 import { fr } from '@codegouvfr/react-dsfr';
 import { Alert } from '@codegouvfr/react-dsfr/Alert';
+import { Checkbox } from '@codegouvfr/react-dsfr/Checkbox';
 import { Input } from '@codegouvfr/react-dsfr/Input';
-import type OlMap from 'ol/Map';
-import { useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { PRINT_LABELS } from '../../config/map';
-import { downloadDataUrl, exportMapImage, fileSlug, mapSources } from '../../map/exportMap';
-import { useMapStore } from '../../store/useMapStore';
+import { SegmentedControl } from '@codegouvfr/react-dsfr/SegmentedControl';
+import { Select } from '@codegouvfr/react-dsfr/Select';
+import { useCallback, useId, useRef, useState, type CSSProperties } from 'react';
+import {
+  PRINT_DEFAULTS,
+  PRINT_FORMATS,
+  PRINT_LABELS,
+  PRINT_MARGINS_MM,
+  PRINT_PAPER_SIZES_MM,
+  type PrintFormat,
+  type PrintMargin,
+  type PrintOrientation,
+  type PrintPaperSize,
+} from '../../config/map';
+import usePrintPreview from '../../hooks/usePrintPreview';
+import {
+  createPreviewMap,
+  exportPrintMap,
+  MapExportError,
+  paperSizeMm,
+  PRINT_DRAWING,
+} from '../../map/exportMap';
+import { printModal, restorePrintModalFocus } from './printModal';
+import './PrintModal.css';
 
-import { printModal } from './printModal';
+const PAPER_SIZES = Object.keys(PRINT_PAPER_SIZES_MM) as PrintPaperSize[];
 
-export interface PrintSheetContent {
-  title: string;
-  /** PNG data URL of the map. */
-  image: string;
-  sources: string[];
-  /** Printed date (defaults to today). */
-  date?: string;
-}
-
-/**
- * The only thing the browser prints (MapExplorer.css hides the rest of the page in print): title, map
- * image, sources and date. Rendered in a portal at the end of the body while the print dialog is open.
- */
-export function PrintSheet({ title, image, sources, date }: PrintSheetContent) {
-  return (
-    <section className="map-print-sheet" aria-hidden="true">
-      <h1 className={fr.cx('fr-h3')}>{title}</h1>
-      <img src={image} alt="" />
-      <p className={fr.cx('fr-text--xs')}>
-        {sources.length > 0 ? `${PRINT_LABELS.sources} : ${sources.join(' ; ')}. ` : ''}
-        {PRINT_LABELS.printedOn} {date ?? new Date().toLocaleDateString('fr-FR')}.
-      </p>
-    </section>
-  );
-}
+type ExportStatus =
+  { kind: 'idle' } | { kind: 'busy' } | { kind: 'success' } | { kind: 'error'; detail: string };
 
 interface PrintModalProps {
-  /** Map renderer, replaceable in tests (canvas is unavailable in jsdom). */
-  renderImage?: (map: OlMap) => Promise<string>;
-  /** Opens the browser's print dialog. */
-  print?: () => void;
+  /** Preview factory, replaceable in tests (OpenLayers cannot draw in jsdom). */
+  createPreview?: typeof createPreviewMap;
+  /** Page renderer and download, replaceable in tests (no canvas in jsdom). */
+  runExport?: typeof exportPrintMap;
 }
 
 /**
- * "Imprimer la carte" dialog (DSFR modal): a title, then either a PNG download of the current view or the
- * browser's print dialog on a print-only sheet (title, map, sources, date).
+ * « Imprimer une carte » dialog, the same as guichet-collaboratif's ExportMapModal: layout (portrait or
+ * landscape), paper size, margin, title (or none), scale (or none) and format (PNG, JPEG, PDF) on the left;
+ * on the right, a preview of the page whose map can be panned and zoomed to frame the printed map. The
+ * confirm button downloads the page; the dialog stays open and reports the result.
  */
 export default function PrintModal({
-  renderImage = exportMapImage,
-  print = () => window.print(),
+  createPreview = createPreviewMap,
+  runExport = exportPrintMap,
 }: PrintModalProps) {
-  const map = useMapStore((state) => state.map);
+  const [orientation, setOrientation] = useState<PrintOrientation>(PRINT_DEFAULTS.orientation);
+  const [paper, setPaper] = useState<PrintPaperSize>(PRINT_DEFAULTS.paper);
+  const [marginMm, setMarginMm] = useState<PrintMargin>(PRINT_DEFAULTS.marginMm);
   const [title, setTitle] = useState<string>(PRINT_LABELS.defaultTitle);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [sheet, setSheet] = useState<PrintSheetContent | null>(null);
+  const [showTitle, setShowTitle] = useState(true);
+  const [showScale, setShowScale] = useState(true);
+  const [format, setFormat] = useState<PrintFormat>(PRINT_DEFAULTS.format);
+  const [status, setStatus] = useState<ExportStatus>({ kind: 'idle' });
+  const previewRef = useRef<HTMLDivElement>(null);
+  const hintId = useId();
 
-  const capture = async (): Promise<string | null> => {
-    if (!map) return null;
-    setBusy(true);
-    setError('');
-    try {
-      return await renderImage(map);
-    } catch {
-      setError(PRINT_LABELS.exportFailed);
-      return null;
-    } finally {
-      setBusy(false);
-    }
+  /** Opening session of the dialog: an export still running when it closes reports nothing afterwards. */
+  const sessionRef = useRef(0);
+  const handleOpen = useCallback(() => {
+    sessionRef.current += 1;
+    setStatus({ kind: 'idle' });
+  }, []);
+  const handleClose = useCallback(() => {
+    sessionRef.current += 1;
+    setStatus({ kind: 'idle' });
+    restorePrintModalFocus();
+  }, []);
+  const previewMap = usePrintPreview(printModal, previewRef, {
+    showScale,
+    onOpen: handleOpen,
+    onClose: handleClose,
+    createPreview,
+  });
+
+  const busy = status.kind === 'busy';
+  const printedTitle = showTitle ? title.trim() : '';
+  const [paperWidthMm, paperHeightMm] = paperSizeMm(paper, orientation);
+  const paperStyle = {
+    aspectRatio: `${paperWidthMm} / ${paperHeightMm}`,
+    '--print-paper-ratio': paperWidthMm / paperHeightMm,
+    '--print-paper-width-mm': paperWidthMm,
+    '--print-title-height-mm': PRINT_DRAWING.titleHeightMm,
+    '--print-title-font-mm': PRINT_DRAWING.titleFontMm,
+  } as CSSProperties;
+  // Percentage padding is relative to the paper width: the preview margin is the printed one.
+  const pageStyle: CSSProperties = { padding: `${(marginMm / paperWidthMm) * 100}%` };
+
+  const orientationSegment = (value: PrintOrientation) => ({
+    label: PRINT_LABELS.orientation[value],
+    nativeInputProps: {
+      value,
+      checked: orientation === value,
+      onChange: () => setOrientation(value),
+    },
+  });
+
+  const handleExport = () => {
+    if (!previewMap || busy) return;
+    const session = sessionRef.current;
+    const report = (next: ExportStatus) => {
+      if (session === sessionRef.current) setStatus(next);
+    };
+    setStatus({ kind: 'busy' });
+    runExport(previewMap, {
+      orientation,
+      paper,
+      marginMm,
+      title: printedTitle,
+      showScale,
+      format,
+      fileTitle: title,
+    }).then(
+      () => report({ kind: 'success' }),
+      (error: unknown) =>
+        report({
+          kind: 'error',
+          detail: error instanceof MapExportError ? error.message : PRINT_LABELS.exportFailed,
+        }),
+    );
   };
 
-  useEffect(() => {
-    if (!sheet) return undefined;
-    const done = () => setSheet(null);
-    window.addEventListener('afterprint', done);
-    print();
-    return () => window.removeEventListener('afterprint', done);
-  }, [sheet, print]);
-
   return (
-    <>
-      <printModal.Component
-        title={PRINT_LABELS.title}
-        iconId="fr-icon-printer-line"
-        buttons={[
-          {
-            children: PRINT_LABELS.download,
-            priority: 'secondary',
-            iconId: 'fr-icon-download-line',
-            doClosesModal: false,
-            disabled: busy || !map,
-            onClick: () => {
-              void capture().then((image) => {
-                if (image) downloadDataUrl(image, `${fileSlug(title)}.png`);
-              });
-            },
-          },
-          {
-            children: PRINT_LABELS.print,
-            iconId: 'fr-icon-printer-line',
-            doClosesModal: false,
-            disabled: busy || !map,
-            onClick: () => {
-              void capture().then((image) => {
-                if (image && map) setSheet({ title, image, sources: mapSources(map) });
-              });
-            },
-          },
-        ]}
-      >
-        <Input
-          label={PRINT_LABELS.titleLabel}
-          nativeInputProps={{ value: title, onChange: (event) => setTitle(event.target.value) }}
+    <printModal.Component
+      title={PRINT_LABELS.title}
+      size="large"
+      className="print-modal"
+      buttons={[
+        {
+          children: PRINT_LABELS.validate,
+          doClosesModal: false,
+          disabled: busy || !previewMap,
+          onClick: handleExport,
+        },
+      ]}
+    >
+      {/* Above the two columns: visible without scrolling the form. */}
+      <div role="status" className="print-modal__status">
+        {busy && <p className={fr.cx('fr-sr-only')}>{PRINT_LABELS.busy}</p>}
+        {status.kind === 'success' && (
+          <Alert
+            className="print-modal__alert"
+            severity="success"
+            small
+            role={undefined}
+            description={PRINT_LABELS.success}
+          />
+        )}
+      </div>
+      {status.kind === 'error' && (
+        <Alert
+          className="print-modal__alert"
+          severity="error"
+          small
+          description={`${PRINT_LABELS.error} : ${status.detail}`}
         />
-        <p className={fr.cx('fr-hint-text')}>{PRINT_LABELS.hint}</p>
-        {error && <Alert severity="error" small description={error} />}
-        <p role="status" className={fr.cx('fr-sr-only')}>
-          {busy ? PRINT_LABELS.busy : ''}
-        </p>
-      </printModal.Component>
-      {sheet && createPortal(<PrintSheet {...sheet} />, document.body)}
-    </>
+      )}
+      <div className="print-modal__body">
+        <div className="print-modal__form">
+          <SegmentedControl
+            small
+            legend={PRINT_LABELS.layout}
+            segments={[orientationSegment('portrait'), orientationSegment('landscape')]}
+          />
+          <Select
+            label={PRINT_LABELS.dimensions}
+            nativeSelectProps={{
+              value: paper,
+              onChange: (event) => setPaper(event.target.value as PrintPaperSize),
+            }}
+          >
+            {PAPER_SIZES.map((size) => (
+              <option key={size} value={size}>
+                {PRINT_LABELS.paperOption(
+                  size,
+                  PRINT_PAPER_SIZES_MM[size][0],
+                  PRINT_PAPER_SIZES_MM[size][1],
+                )}
+              </option>
+            ))}
+          </Select>
+          <Select
+            label={PRINT_LABELS.margin}
+            nativeSelectProps={{
+              value: String(marginMm),
+              onChange: (event) => setMarginMm(Number(event.target.value) as PrintMargin),
+            }}
+          >
+            {PRINT_MARGINS_MM.map((value) => (
+              <option key={value} value={value}>
+                {PRINT_LABELS.marginOption[value]}
+              </option>
+            ))}
+          </Select>
+          <Input
+            label={PRINT_LABELS.titleLabel}
+            disabled={!showTitle}
+            nativeInputProps={{ value: title, onChange: (event) => setTitle(event.target.value) }}
+          />
+          <Checkbox
+            small
+            legend={PRINT_LABELS.elements}
+            classes={{ legend: fr.cx('fr-sr-only') }}
+            options={[
+              {
+                label: PRINT_LABELS.hideTitle,
+                nativeInputProps: {
+                  checked: !showTitle,
+                  onChange: () => setShowTitle((value) => !value),
+                },
+              },
+              {
+                label: PRINT_LABELS.hideScale,
+                nativeInputProps: {
+                  checked: !showScale,
+                  onChange: () => setShowScale((value) => !value),
+                },
+              },
+            ]}
+          />
+          <Select
+            label={PRINT_LABELS.exportFormat}
+            nativeSelectProps={{
+              value: format,
+              onChange: (event) => setFormat(event.target.value as PrintFormat),
+            }}
+          >
+            {PRINT_FORMATS.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div className="print-modal__preview">
+          <div className="print-modal__paper" style={paperStyle}>
+            <div className="print-modal__page" style={pageStyle}>
+              {printedTitle && (
+                <div className="print-modal__title" aria-hidden="true">
+                  {printedTitle}
+                </div>
+              )}
+              <div
+                ref={previewRef}
+                className="print-modal__map"
+                role="region"
+                aria-label={PRINT_LABELS.preview}
+                aria-describedby={hintId}
+                tabIndex={0}
+              />
+            </div>
+          </div>
+          <p id={hintId} className={fr.cx('fr-sr-only')}>
+            {PRINT_LABELS.previewHint}
+          </p>
+        </div>
+      </div>
+    </printModal.Component>
   );
 }

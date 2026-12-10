@@ -502,7 +502,8 @@ la demande par `loadMapTools()` (`src/map/geopf.ts`) **après** `loadCrs('EPSG:2
 
 Non retenus : `ContextMenu` (dépend d'`ol-contextmenu`, ouvre le signalement dans l'entrée carto), `Reporting` (anomalies cartes.gouv.fr),
 `Panoramax` (pair non installé), `Catalog` (M9). Les widgets « Partager » et « Imprimer » de l'entrée carto ne sont pas des contrôles geopf
-(modales Vue DSFR + jsPDF) : ici `ShareModal` et `PrintModal` (react-dsfr `createModal`, boutons dans la barre d'outils).
+(modales Vue DSFR + jsPDF) : ici `ShareModal` et `PrintModal` (react-dsfr `createModal`, boutons dans la barre d'outils). Depuis le §20,
+`PrintModal` est la fenêtre d'export du guichet-collaboratif (pdf-lib).
 
 ### 10.2 Disposition
 
@@ -521,8 +522,9 @@ hors du chargement initial).
   `l` brut comme cartes.gouv.fr. Lecture : `readPermalinkView` (vue initiale dans `useMap`), `readPermalinkBaseLayer` (fond initial du
   store), `readDeepLinks` (toutes les entrées hors fond, une `DeepLinkLayerNotice` chacune). Couches importées, croquis et calculs ne sont
   pas dans le lien (ils n'ont pas de nom GPF).
-- Impression : `exportMapImage` compose les canvas OL (motif « export map »), « Télécharger en PNG » ou `window.print()` sur une feuille
-  `.map-print-sheet` (seul contenu imprimé, `MapExplorer.css`). Un canvas « taint » (tuile sans CORS, couche importée) fait échouer l'export :
+- Impression (remplacée au §20) : `exportMapImage` composait les canvas OL (motif « export map »), « Télécharger en PNG » ou
+  `window.print()` sur une feuille `.map-print-sheet`. Depuis le §20 : fenêtre d'export du guichet (aperçu, PNG/JPEG/PDF), plus de
+  `window.print` ni de feuille d'impression. Un canvas « taint » (tuile sans CORS, couche importée) fait toujours échouer l'export :
   message `PRINT_LABELS.exportFailed`.
 
 ### 10.4 Accessibilité et bruits amont (à ajouter au ticket du §5.7)
@@ -564,7 +566,7 @@ des panneaux, import WMS de `GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2` (`[id^="GPimport
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Boutons des outils  | `getByRole('button', { name, exact: true })` avec les libellés de `check-map.ts` (`TOOL_BUTTONS`)                                                                     |
 | Liste d'outils      | v1.1 : `getByRole('button', { name: 'Afficher tous les outils', exact: true })`, panneau titré « Tous les outils », entrées `[id^="GPcontrolListPanel-"] li` (§12.5) |
-| Partager / Imprimer | boutons `Partager`, `Imprimer` de la barre d'outils ; champ `getByRole('textbox', { name: /^Lien permanent/ })` ; boutons `Télécharger en PNG`, `Lancer l’impression` |
+| Partager / Imprimer | boutons `Partager`, `Imprimer` de la barre d'outils ; champ `getByRole('textbox', { name: /^Lien permanent/ })` ; depuis le §20 : bouton `Imprimer la carte` de la fenêtre (§20.4) |
 | Panneaux            | `[id^="GProutePanel-"]`, `[id^="GPisochronPanel-"]`, `[id^="GPgetFeatureInfoPanel-"]`, `[id^="GPlegendsPanel-"]`…                                                     |
 
 ## 11. Catalogue des données sols (M9, 2026-11-05)
@@ -761,7 +763,8 @@ comme notre fond primaire : forcée à `--text-inverted-blue-france`, sinon l'ic
 
 - **Plus de contrôle d'attribution** (`GeoportalAttribution`, bouton « Sources des données », `CONTROL_LABELS.attribution`) : demande du
   brief ; cartes.gouv.fr n'en affiche pas non plus (`.ol-attribution` absent). Les attributions restent posées sur les sources
-  (`GPF_ATTRIBUTION`, `SOLS_ATTRIBUTION`) pour la feuille d'impression (`exportMap.mapSources`).
+  (`GPF_ATTRIBUTION`, `SOLS_ATTRIBUTION`) ; elles servaient à la feuille d'impression (`exportMap.mapSources`), retirée au §20 :
+  rien ne les affiche plus.
 - **Plein écran en bas à droite** (`MAP_TOOLS_OPTIONS.fullScreen.position: 'bottom-right'`, `#position-container-bottom-right`, comme sur
   cartes.gouv.fr) ; **échelle** OL à sa gauche (`MapView.css` : `left: auto; right: 4rem` = 2w + 5w + 1w, `bottom: 0.5rem`), texte et
   trait en `--text-action-high-blue-france` (M19 : couleurs de cartes.gouv.fr, §14.2) (`.ol-scale-line-inner`, OL les tirait de `--ol-foreground-color`/`--ol-subtle-foreground-color`,
@@ -815,7 +818,7 @@ Rapport `doc/e2e/REPORT.md` « Passe 4 » (PR #76) ; plan `doc/plans/M14.md`.
 | Élément | Sélecteur |
 |---|---|
 | Catalogue | `getByRole('button', { name: 'Catalogue de cartes', exact: true })` ; onglets `#tabbutton-0_sols`, `#tabbutton-1_fonds` ; fonds `input[name="checkboxes-fonds"][data-layer="<nom>:WMTS"]` nommés « Afficher le fond de carte : <titre> » |
-| Imprimer | `.map-print button` (`aria-label` « Imprimer », icône `span.fr-icon-printer-line`, sans `title`), dans `#position-container-top-left` ; modale `#imprimer-la-carte` |
+| Imprimer | `.map-print button` (`aria-label` « Imprimer », icône `span.fr-icon-printer-line`, sans `title`), dans `#position-container-top-left` ; modale `#imprimer-la-carte` (contenu : §20.4) |
 | Tous les outils | `getByRole('button', { name: 'Afficher tous les outils', exact: true })` (dernier de `#position-container-top-right`) ; panneau `getByRole('dialog', { name: 'Tous les outils' })`, titre `[id^="GPcontrolListPanel-"] .gpf-panel__title` « Tous les outils » (M14) ; entrées `[id^="GPcontrolListPanel-"] li` ; outil à la demande caché : `.map-tool--on-demand:not(.map-tool--shown)` |
 | Infobulles | `getComputedStyle(bouton, '::before').content` = `"<nom>"` au survol bouton relâché ; `display: none` bouton pressé d'un widget à panneau (M14) |
 | Fonds de cartes juste après un changement d'onglet | attendre `toBeVisible()` sur la case avant `focus()` (panneau DSFR caché une image, §12.4) |
@@ -1362,3 +1365,89 @@ Réponse du propriétaire à M-7 : le libellé « Avancée » reste visible sur 
   molette, « + » et flèche droite sans clic ; « Saint-Malo+- », flèches et suggestions dans la recherche, flèches et « + »
   dans « Services » sans bouger la carte ; clic sans anneau, Tab avec anneau ; hauteur de la carte avec les liens
   d'évitement, « Contenu » ; console vide.
+
+## 20. Fenêtre d'impression du guichet-collaboratif
+
+Demande du propriétaire : « implement the same print modal as guichet collaboratif ». Référence lue (`develop`) :
+`src/features/navigation/controls/custom-controls/ExportMapModal.tsx`, `exportMapUtils.ts`, `locale/ExportMapModal.locale.tsx`,
+`src/css/export-map-modal.css`, `src/components/ModaleComponent.tsx`, `src/store/useModalStore.ts`,
+`src/hooks/navigation/controls/useCustomControlsList.ts` et `useGetInteractionsFuncs.ts` (contrôle `EXPORT_IMAGE` →
+`exportMapModal.open()`).
+
+### 20.1 Repris du guichet
+
+- Formulaire à gauche, aperçu de la page à droite (fenêtre DSFR `large` élargie à `min(88vw, 74rem)` dès 48em, comme le guichet).
+- « Mise en page » : Portrait / Paysage ; « Dimensions » : A4, A3, A2, A1, A0, A5, B4, B5 (mm, ordre du guichet) ; « Marge » :
+  Aucune 0 mm, Petite 5 mm (défaut), Grande 10 mm ; « Titre de la carte » (désactivé avec le titre) ; « Désactiver le titre »,
+  « Désactiver l'échelle » ; « Format d'export » : PNG (défaut), JPEG, PDF ; bouton « Imprimer la carte ». Libellés du guichet.
+- Aperçu : carte OpenLayers **séparée**, construite à l'ouverture (`dsfr.disclose`, `useIsModalOpen`) avec les couches visibles
+  de la carte (mêmes sources, donc tuiles partagées) et sa vue, une `ScaleLine` métrique pour seul contrôle ; libérée à la
+  fermeture **avec ses couches** (`disposePreviewMap`) : `Map.dispose()` ne libère pas les couches, et chaque copie écoute
+  `change` sur la source partagée tant qu'elle n'est pas libérée (`Layer.disposeInternal` → `setSource(null)` sur la copie
+  seulement ; source et couches de la carte principale intactes, testé). Sans cela, chaque ouverture laissait couches, moteurs de
+  rendu et caches de tuiles en vie. Le délai d'ouverture (`setTimeout`) est annulé à la fermeture et au démontage. La taille suit
+  l'élément par le `ResizeObserver` d'OpenLayers 10 (`ol/Map.js`, sur la cible) : pas d'observateur en plus.
+  On peut la déplacer et zoomer dedans pour cadrer l'impression.
+- Export : page blanche de la taille du papier à 120 dpi × `devicePixelRatio`, bandeau de titre souligné, carte de l'aperçu
+  (rendue en pixels physiques : `renderMapCanvas` multiplie taille et transformation des canvas par le `devicePixelRatio`, la
+  transformation CSS d'OpenLayers les réduisant de 1 / pixelRatio ; sinon moitié de résolution à DPR 2) étirée dans sa zone, barre d'échelle (texte et largeur relative lus sur l'aperçu) ; PNG, JPEG (qualité 0,98) ou PDF d'une page
+  au format du papier (pdf-lib, page dessinée en JPEG sur toute la page).
+- Dépendance ajoutée : **`pdf-lib` 1.17.1** (version exacte du guichet), chargée à la demande (`import('pdf-lib')`, morceau
+  séparé d'environ 420 kB, 175 kB gzip) au premier export PDF.
+
+### 20.2 Adapté ou retiré
+
+- **Retiré** (code devenu mort) : « Lancer l'impression » (`window.print()`), feuille `.map-print-sheet` (titre, image, sources,
+  date) et ses styles, `PrintSheet`, `mapSources`, `downloadDataUrl`, `exportMapImage` (devenu `renderMapCanvas`, qui rend un
+  canvas). Le guichet n'imprime pas de sources ni de date (question ouverte au rapport).
+- **Non repris** (propre au guichet) : `ModaleComponent`, `useModalStore`, `setClickedControl`, alertes de communauté
+  (`addAlertMessage`), i18n `i18nifty`, `WebGLVectorLayer` (absent ici).
+- **Fenêtre laissée ouverte** après l'export (`doClosesModal: false`) : le guichet la ferme et affiche une alerte de communauté ;
+  ici « Export réussi » est annoncé dans une zone `role="status"` de la fenêtre, une erreur dans une `Alert` (`role="alert"`) :
+  « Erreur lors de l'export : <détail> » (message de `MapExportError`, sinon `PRINT_LABELS.exportFailed`). Bouton désactivé
+  pendant l'export.
+- **DSFR** : orientation en `SegmentedControl` (boutons radio) au lieu de boutons `aria-pressed` maison ; cases à cocher dans un
+  `fieldset` à légende masquée « Éléments de la page » (RGAA 11.6 ; le guichet n'en a pas) ; champs DSFR à leur taille normale
+  (le guichet les réduit à 2rem).
+- **Aperçu fidèle** : marge en `padding` en pourcentage de la largeur du papier et bandeau de titre dimensionné en `cqw` du papier
+  (le guichet utilise des `rem` fixes) ; tailles du dessin (titre 10 mm, police 5 mm, échelle 6 mm…) en **mm de papier**
+  (`PRINT_DRAWING`), identiques sur tous les formats (le guichet les tire de la hauteur de la fenêtre du navigateur ou d'une
+  largeur A4). Le texte du titre est réduit à la largeur de la page (`fillText` avec `maxWidth`).
+- Export attendu sur `rendercomplete` de l'aperçu (délai `PRINT_RENDER_TIMEOUT_MS`), composition avec opacité et transformation
+  de chaque canvas (le guichet dessine les canvas tels quels, sans attendre les tuiles). `toBlob` sans image rejette (le guichet
+  restait en attente). Copie des couches : aussi `VectorTileLayer`, `zIndex`, étendue, résolutions min/max et groupes imbriqués ;
+  vue : aussi la rotation et les zooms min/max.
+- Nom de fichier : `fileSlug` du titre (« carte-des-sols.pdf ») au lieu du titre brut ; titre par défaut « Carte des sols » (guichet :
+  « Ma carte »).
+- Focus rendu au bouton « Imprimer » à la fermeture (`restorePrintModalFocus`) : le script DSFR le rend au bouton caché de
+  react-dsfr, il tombait sur `body`.
+- Un export encore en cours à la fermeture ne rapporte rien dans la session suivante (compteur de session dans `PrintModal`).
+- URL du fichier libérée après `PRINT_DOWNLOAD_REVOKE_DELAY_MS` (10 s) : la libérer aussitôt peut annuler un gros téléchargement.
+
+### 20.3 Fichiers
+
+| Fichier | Rôle |
+| --- | --- |
+| `src/components/map/PrintModal.tsx`, `PrintModal.css` | fenêtre ; `createPreview` et `runExport` injectables (pas de canvas dans jsdom) |
+| `src/components/map/printModal.ts` | `createModal` (`#imprimer-la-carte`), `openPrintModal`, `restorePrintModalFocus` |
+| `src/hooks/usePrintPreview.ts` | cycle de vie de l'aperçu (ouverture/fermeture DSFR, libération des couches, échelle affichée ou non) |
+| `src/map/exportMap.ts` | `createPreviewMap`, `disposePreviewMap`, `cloneLayers`, `renderMapCanvas`, `composePrintCanvas`, `pageToPdf`, `exportPrintMap`… |
+| `src/config/map.ts` | `PRINT_PAPER_SIZES_MM`, `PRINT_MARGINS_MM`, `PRINT_FORMATS`, `PRINT_DEFAULTS`, `PRINT_RESOLUTION_DPI`, `PRINT_JPEG_QUALITY`, `PRINT_LABELS` |
+
+Le bouton de la carte (`src/map/printControl.ts`, `usePrintControl`) est inchangé.
+
+### 20.4 Sélecteurs e2e
+
+| Élément | Sélecteur |
+| --- | --- |
+| Fenêtre | `getByRole('dialog', { name: 'Imprimer une carte' })` (`#imprimer-la-carte`) |
+| Orientation | radios « Portrait », « Paysage » (cliquer le `label`, le DSFR le superpose à l'`input`) |
+| Listes | `getByRole('combobox', { name })` : « Dimensions » (valeurs `A4`…), « Marge » (`0`, `5`, `10`), « Format d’export » (`PNG`, `JPEG`, `PDF`) |
+| Titre, cases | `getByRole('textbox', { name: 'Titre de la carte' })` ; cases « Désactiver le titre », « Désactiver l’échelle » (cliquer le texte) |
+| Aperçu | `getByRole('region', { name: 'Aperçu de la carte à imprimer' })` ; canvas `.print-modal__map canvas` ; échelle `.print-preview-scale-line-inner` |
+| Export | `getByRole('button', { name: 'Imprimer la carte' })` → évènement `download` (`carte-des-sols.png`, `.jpeg`, `.pdf`) ; état `.print-modal__status` « Export réussi » |
+
+Vérifié dans Chromium (Playwright, serveur de développement, couche `stock_carbone_fao_fr_wmsv` et Plan IGN réels) à 1440 et 375 px :
+aperçu dessiné, axe sans violation dans la fenêtre, ordre de tabulation, « + » sur l'aperçu zoome, paysage A3 (proportion 1,414),
+PNG, JPEG et PDF téléchargés, titre et échelle désactivés, Échap ferme et rend le focus à « Imprimer », aperçu libéré, console
+vide. `check:map` : bloc d'impression réécrit (aperçu, un téléchargement par format).

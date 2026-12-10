@@ -476,20 +476,81 @@ export const MAP_NOTICES = {
  */
 export const PRINT_RENDER_TIMEOUT_MS = 20_000;
 
-/** Strings of the "Imprimer la carte" dialog and print sheet. */
+/**
+ * Options of the print dialog, as in guichet-collaboratif's ExportMapModal (`exportMapUtils.ts`): paper
+ * sizes (portrait width × height, in mm, in guichet's order), margins (mm), output formats.
+ */
+export const PRINT_PAPER_SIZES_MM = {
+  A4: [210, 297],
+  A3: [297, 420],
+  A2: [420, 594],
+  A1: [594, 841],
+  A0: [841, 1189],
+  A5: [148, 210],
+  B4: [250, 353],
+  B5: [176, 250],
+} as const satisfies Record<string, readonly [number, number]>;
+export type PrintPaperSize = keyof typeof PRINT_PAPER_SIZES_MM;
+export type PrintOrientation = 'portrait' | 'landscape';
+export const PRINT_MARGINS_MM = [0, 5, 10] as const;
+export type PrintMargin = (typeof PRINT_MARGINS_MM)[number];
+export const PRINT_FORMATS = ['PNG', 'JPEG', 'PDF'] as const;
+export type PrintFormat = (typeof PRINT_FORMATS)[number];
+
+/** Initial choices of the print dialog (guichet's defaults). */
+export const PRINT_DEFAULTS = {
+  orientation: 'portrait',
+  paper: 'A4',
+  marginMm: 5,
+  format: 'PNG',
+} as const satisfies {
+  orientation: PrintOrientation;
+  paper: PrintPaperSize;
+  marginMm: PrintMargin;
+  format: PrintFormat;
+};
+
+/** Output resolution of the printed page (guichet: 120 dpi, times the screen's pixel ratio). */
+export const PRINT_RESOLUTION_DPI = 120;
+/** Delay before the object URL of an exported file is revoked (an immediate revoke can cancel the download). */
+export const PRINT_DOWNLOAD_REVOKE_DELAY_MS = 10_000;
+/** JPEG quality of the JPEG export and of the image embedded in the PDF (guichet: 0.98). */
+export const PRINT_JPEG_QUALITY = 0.98;
+
+/** Strings of the « Imprimer une carte » dialog (guichet-collaboratif `ExportMapModal.locale.tsx`). */
 export const PRINT_LABELS = {
   button: 'Imprimer',
-  title: 'Imprimer la carte',
+  title: 'Imprimer une carte',
+  validate: 'Imprimer la carte',
+  layout: 'Mise en page',
+  orientation: {
+    portrait: 'Portrait',
+    landscape: 'Paysage',
+  } satisfies Record<PrintOrientation, string>,
+  dimensions: 'Dimensions',
+  paperOption: (size: PrintPaperSize, widthMm: number, heightMm: number) =>
+    `${size} – ${widthMm} × ${heightMm} mm`,
+  margin: 'Marge',
+  marginOption: {
+    0: 'Aucune – 0 mm',
+    5: 'Petite – 5 mm',
+    10: 'Grande – 10 mm',
+  } satisfies Record<PrintMargin, string>,
   titleLabel: 'Titre de la carte',
   defaultTitle: 'Carte des sols',
-  hint: 'La vue actuelle de la carte est imprimée avec son titre, les sources des données et la date.',
-  download: 'Télécharger en PNG',
-  print: 'Lancer l’impression',
-  busy: 'Préparation de l’image de la carte…',
+  /** Legend of the two check boxes (guichet has none: a DSFR fieldset needs one, RGAA 11.6). */
+  elements: 'Éléments de la page',
+  hideTitle: 'Désactiver le titre',
+  hideScale: 'Désactiver l’échelle',
+  exportFormat: 'Format d’export',
+  preview: 'Aperçu de la carte à imprimer',
+  previewHint:
+    'Déplacez ou zoomez l’aperçu (souris, flèches, touches + et -) pour cadrer la carte imprimée.',
+  busy: 'Préparation de la carte…',
+  success: 'Export réussi',
+  error: 'Erreur lors de l’export',
   exportFailed:
-    'L’image de la carte n’a pas pu être produite. Une donnée importée depuis un autre serveur peut l’empêcher : retirez-la puis réessayez.',
-  sources: 'Sources',
-  printedOn: 'Imprimé le',
+    'l’image de la carte n’a pas pu être produite. Une donnée importée depuis un autre serveur peut l’empêcher : retirez-la puis réessayez.',
 } as const;
 
 /**
