@@ -763,7 +763,8 @@ comme notre fond primaire : forcée à `--text-inverted-blue-france`, sinon l'ic
 
 - **Plus de contrôle d'attribution** (`GeoportalAttribution`, bouton « Sources des données », `CONTROL_LABELS.attribution`) : demande du
   brief ; cartes.gouv.fr n'en affiche pas non plus (`.ol-attribution` absent). Les attributions restent posées sur les sources
-  (`GPF_ATTRIBUTION`, `SOLS_ATTRIBUTION`) pour la feuille d'impression (`exportMap.mapSources`).
+  (`GPF_ATTRIBUTION`, `SOLS_ATTRIBUTION`) ; elles servaient à la feuille d'impression (`exportMap.mapSources`), retirée au §20 :
+  rien ne les affiche plus.
 - **Plein écran en bas à droite** (`MAP_TOOLS_OPTIONS.fullScreen.position: 'bottom-right'`, `#position-container-bottom-right`, comme sur
   cartes.gouv.fr) ; **échelle** OL à sa gauche (`MapView.css` : `left: auto; right: 4rem` = 2w + 5w + 1w, `bottom: 0.5rem`), texte et
   trait en `--text-action-high-blue-france` (M19 : couleurs de cartes.gouv.fr, §14.2) (`.ol-scale-line-inner`, OL les tirait de `--ol-foreground-color`/`--ol-subtle-foreground-color`,
@@ -1381,9 +1382,15 @@ Demande du propriétaire : « implement the same print modal as guichet collabor
   « Désactiver l'échelle » ; « Format d'export » : PNG (défaut), JPEG, PDF ; bouton « Imprimer la carte ». Libellés du guichet.
 - Aperçu : carte OpenLayers **séparée**, construite à l'ouverture (`dsfr.disclose`, `useIsModalOpen`) avec les couches visibles
   de la carte (mêmes sources, donc tuiles partagées) et sa vue, une `ScaleLine` métrique pour seul contrôle ; libérée à la
-  fermeture. On peut la déplacer et zoomer dedans pour cadrer l'impression.
+  fermeture **avec ses couches** (`disposePreviewMap`) : `Map.dispose()` ne libère pas les couches, et chaque copie écoute
+  `change` sur la source partagée tant qu'elle n'est pas libérée (`Layer.disposeInternal` → `setSource(null)` sur la copie
+  seulement ; source et couches de la carte principale intactes, testé). Sans cela, chaque ouverture laissait couches, moteurs de
+  rendu et caches de tuiles en vie. Le délai d'ouverture (`setTimeout`) est annulé à la fermeture et au démontage. La taille suit
+  l'élément par le `ResizeObserver` d'OpenLayers 10 (`ol/Map.js`, sur la cible) : pas d'observateur en plus.
+  On peut la déplacer et zoomer dedans pour cadrer l'impression.
 - Export : page blanche de la taille du papier à 120 dpi × `devicePixelRatio`, bandeau de titre souligné, carte de l'aperçu
-  étirée dans sa zone, barre d'échelle (texte et largeur relative lus sur l'aperçu) ; PNG, JPEG (qualité 0,98) ou PDF d'une page
+  (rendue en pixels physiques : `renderMapCanvas` multiplie taille et transformation des canvas par le `devicePixelRatio`, la
+  transformation CSS d'OpenLayers les réduisant de 1 / pixelRatio ; sinon moitié de résolution à DPR 2) étirée dans sa zone, barre d'échelle (texte et largeur relative lus sur l'aperçu) ; PNG, JPEG (qualité 0,98) ou PDF d'une page
   au format du papier (pdf-lib, page dessinée en JPEG sur toute la page).
 - Dépendance ajoutée : **`pdf-lib` 1.17.1** (version exacte du guichet), chargée à la demande (`import('pdf-lib')`, morceau
   séparé d'environ 420 kB, 175 kB gzip) au premier export PDF.
@@ -1414,6 +1421,8 @@ Demande du propriétaire : « implement the same print modal as guichet collabor
   « Ma carte »).
 - Focus rendu au bouton « Imprimer » à la fermeture (`restorePrintModalFocus`) : le script DSFR le rend au bouton caché de
   react-dsfr, il tombait sur `body`.
+- Un export encore en cours à la fermeture ne rapporte rien dans la session suivante (compteur de session dans `PrintModal`).
+- URL du fichier libérée après `PRINT_DOWNLOAD_REVOKE_DELAY_MS` (10 s) : la libérer aussitôt peut annuler un gros téléchargement.
 
 ### 20.3 Fichiers
 
@@ -1421,8 +1430,8 @@ Demande du propriétaire : « implement the same print modal as guichet collabor
 | --- | --- |
 | `src/components/map/PrintModal.tsx`, `PrintModal.css` | fenêtre ; `createPreview` et `runExport` injectables (pas de canvas dans jsdom) |
 | `src/components/map/printModal.ts` | `createModal` (`#imprimer-la-carte`), `openPrintModal`, `restorePrintModalFocus` |
-| `src/hooks/usePrintPreview.ts` | cycle de vie de l'aperçu (ouverture/fermeture DSFR, `ResizeObserver`, échelle affichée ou non) |
-| `src/map/exportMap.ts` | `createPreviewMap`, `cloneLayers`, `renderMapCanvas`, `composePrintCanvas`, `pageToPdf`, `exportPrintMap`… |
+| `src/hooks/usePrintPreview.ts` | cycle de vie de l'aperçu (ouverture/fermeture DSFR, libération des couches, échelle affichée ou non) |
+| `src/map/exportMap.ts` | `createPreviewMap`, `disposePreviewMap`, `cloneLayers`, `renderMapCanvas`, `composePrintCanvas`, `pageToPdf`, `exportPrintMap`… |
 | `src/config/map.ts` | `PRINT_PAPER_SIZES_MM`, `PRINT_MARGINS_MM`, `PRINT_FORMATS`, `PRINT_DEFAULTS`, `PRINT_RESOLUTION_DPI`, `PRINT_JPEG_QUALITY`, `PRINT_LABELS` |
 
 Le bouton de la carte (`src/map/printControl.ts`, `usePrintControl`) est inchangé.
