@@ -1451,3 +1451,32 @@ Vérifié dans Chromium (Playwright, serveur de développement, couche `stock_ca
 aperçu dessiné, axe sans violation dans la fenêtre, ordre de tabulation, « + » sur l'aperçu zoome, paysage A3 (proportion 1,414),
 PNG, JPEG et PDF téléchargés, titre et échelle désactivés, Échap ferme et rend le focus à « Imprimer », aperçu libéré, console
 vide. `check:map` : bloc d'impression réécrit (aperçu, un téléchargement par format).
+
+### 20.5 Aperçu vide et mise en page (passe e2e après #116)
+
+- **Symptôme** : environ une ouverture sur huit (1280 × 900, build de production), aperçu sans `<canvas>`, `.ol-layers` vide, seuls
+  le bandeau de titre et l'échelle dessinés, même après 10 s ou « + » ; « Imprimer la carte » actif. L'export produisait alors une
+  **page blanche** (titre, barre d'échelle « 200 km », aucune carte).
+- **Cause** (reproduite) : les couches de l'aperçu étaient copiées **une seule fois** à l'ouverture. Le fond n'est ajouté à la
+  carte qu'à l'arrivée des capacités WMTS ; quand la GPF répond tard (D-carto-1, §8.1) et que la fenêtre est ouverte avant, la
+  carte principale n'a encore aucune couche, la copie est vide et ne se remet jamais à jour. Preuve : capacités retenues 3 s
+  (`page.route`), clic sur « Imprimer » dès qu'il existe : 3 ouvertures vides sur 3 (`ol-layers` à 0 enfant, carte principale
+  dessinée ensuite) ; sans retenue, 0 sur 12 (réponse en ~0,5 s). Ni le délai d'ouverture ni la taille de la cible n'étaient en
+  cause (vue et échelle présentes, cible dimensionnée).
+- **Correctif** :
+  - `followMainMapLayers` (`src/map/exportMap.ts`, appelé par `createPreviewMap`) : tant que la fenêtre est ouverte, l'aperçu
+    recopie les couches visibles de la carte à chaque ajout ou retrait (groupes compris) et à chaque changement de propriété de
+    dessin (`opacity`, `visible`, `extent`, `zIndex`, résolutions et zooms min/max, `source` ; pas `title`) ; les copies remplacées
+    sont libérées. `createPreviewMap` renvoie `{ previewMap, scaleControl, dispose }` (`dispose` arrête le suivi puis libère).
+  - Export bloqué tant que l'aperçu n'a rien dessiné : `usePrintPreview` renvoie `ready` (un `rendercomplete` avec au moins une
+    couche depuis le dernier changement de la liste ; nouveau rendu demandé à l'abonnement), bouton désactivé sinon, texte
+    « Chargement de l'aperçu de la carte… » sur la feuille et dans la zone `role="status"`. `exportPrintMap` refuse aussi un aperçu
+    sans couche (`MapExportError`).
+  - Après correctif : 0 aperçu vide sur 12 ouvertures avec capacités retenues (2,5 à 3 s ; bouton désactivé et texte affiché
+    à 600 ms, aperçu dessiné ensuite) et 0 sur 20 sans retenue.
+- **Mise en page** : à partir de 62em (DSFR `lg`), formulaire sur deux colonnes (28rem, champs dans l'ordre, ligne par ligne :
+  « Mise en page » | « Dimensions », « Marge » | « Titre », cases | « Format d'export ») sans zone de défilement propre ; aperçu à la
+  hauteur de la ligne, au moins `clamp(20rem, 100dvh - 26rem, 40rem)`. Mesuré : rien de coupé ni de défilement à 1280 × 800 et
+  1440 × 900. Sous 62em : aperçu **en premier** (16rem, 24rem dès 48em, `order: -1`), formulaire en une colonne dessous, la fenêtre
+  défile en entier comme toute modale DSFR (375 × 667, 320 × 568). Limite : sous 62em l'ordre de tabulation (formulaire, puis
+  aperçu) diffère de l'ordre visuel.
