@@ -1,7 +1,11 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import Collection from 'ol/Collection';
 import type ScaleLine from 'ol/control/ScaleLine';
+import type BaseLayer from 'ol/layer/Base';
+import TileLayer from 'ol/layer/Tile';
 import type OlMap from 'ol/Map';
+import Observable from 'ol/Observable';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRINT_LABELS } from '../../config/map';
 import { MapExportError, type exportPrintMap } from '../../map/exportMap';
@@ -10,21 +14,24 @@ import PrintModal from './PrintModal';
 
 const DIALOG_ID = 'imprimer-la-carte';
 
-/** Preview map stand-in: OpenLayers cannot draw in jsdom. */
-function fakePreview() {
+/**
+ * Preview map stand-in (OpenLayers cannot draw in jsdom): real layer collection and events; each render
+ * request completes at once (`rendercomplete`), as OpenLayers does once its tiles are loaded.
+ */
+function fakePreview(layers: BaseLayer[] = [new TileLayer()]) {
   const controls: unknown[] = [];
   const scaleControl = { name: 'scale' } as unknown as ScaleLine;
   controls.push(scaleControl);
-  const previewMap = {
-    setTarget: vi.fn(),
-    dispose: vi.fn(),
-    getLayers: () => ({ getArray: () => [] }),
-    updateSize: vi.fn(),
+  const collection = new Collection<BaseLayer>(layers);
+  const events = new Observable();
+  const previewMap = Object.assign(events, {
+    getLayers: () => collection,
+    render: vi.fn(() => events.dispatchEvent('rendercomplete')),
     getControls: () => ({ getArray: () => controls }),
     addControl: vi.fn((control: unknown) => controls.push(control)),
     removeControl: vi.fn((control: unknown) => controls.splice(controls.indexOf(control), 1)),
-  } as unknown as OlMap;
-  return { previewMap, scaleControl, controls };
+  }) as unknown as OlMap;
+  return { previewMap, scaleControl, controls, collection, dispose: vi.fn() };
 }
 
 type RunExport = typeof exportPrintMap;
@@ -102,15 +109,47 @@ describe('PrintModal', () => {
     act(() => {
       dialog?.dispatchEvent(new Event('dsfr.conceal'));
     });
-    await waitFor(() => expect(preview.previewMap.dispose).toHaveBeenCalledTimes(1));
-    expect(preview.previewMap.setTarget).toHaveBeenCalledWith(undefined);
+    await waitFor(() => expect(preview.dispose).toHaveBeenCalledTimes(1));
     expect(screen.getByRole('button', { name: PRINT_LABELS.validate })).toBeDisabled();
   });
 
   it('libère l’aperçu quand la fenêtre est démontée', async () => {
     const { preview } = await renderOpen();
     cleanup();
-    expect(preview.previewMap.dispose).toHaveBeenCalledTimes(1);
+    expect(preview.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('désactive l’export tant que l’aperçu n’a dessiné aucune couche, puis suit les couches', async () => {
+    const preview = fakePreview([]);
+    render(<PrintModal createPreview={() => preview} runExport={vi.fn()} />);
+    const dialog = document.getElementById(DIALOG_ID);
+    dialog?.setAttribute('open', '');
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.disclose'));
+    });
+    await waitFor(() => expect(preview.previewMap.render).toHaveBeenCalled());
+    const button = screen.getByRole('button', { name: PRINT_LABELS.validate });
+    // Opened before the main map had its base layer: rendered, but nothing to draw.
+    expect(button).toBeDisabled();
+    expect(document.querySelector('.print-modal__loading')).toHaveTextContent(
+      PRINT_LABELS.previewLoading,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(PRINT_LABELS.previewLoading);
+    // The base layer arrives (followed from the main map), and the preview draws it.
+    act(() => {
+      preview.collection.push(new TileLayer());
+    });
+    expect(button).toBeDisabled();
+    act(() => {
+      preview.previewMap.dispatchEvent('rendercomplete');
+    });
+    expect(button).toBeEnabled();
+    expect(document.querySelector('.print-modal__loading')).toBeNull();
+    // Its layers replaced: not ready again until the next render.
+    act(() => {
+      preview.collection.clear();
+    });
+    expect(button).toBeDisabled();
   });
 
   it('n’a pas d’aperçu sans carte : le bouton reste désactivé', async () => {

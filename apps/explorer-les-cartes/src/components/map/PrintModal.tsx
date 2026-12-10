@@ -71,7 +71,7 @@ export default function PrintModal({
     setStatus({ kind: 'idle' });
     restorePrintModalFocus();
   }, []);
-  const previewMap = usePrintPreview(printModal, previewRef, {
+  const { previewMap, ready, isOpen } = usePrintPreview(printModal, previewRef, {
     showScale,
     onOpen: handleOpen,
     onClose: handleClose,
@@ -101,7 +101,7 @@ export default function PrintModal({
   });
 
   const handleExport = () => {
-    if (!previewMap || busy) return;
+    if (!previewMap || !ready || busy) return;
     const session = sessionRef.current;
     const report = (next: ExportStatus) => {
       if (session === sessionRef.current) setStatus(next);
@@ -134,7 +134,8 @@ export default function PrintModal({
         {
           children: PRINT_LABELS.validate,
           doClosesModal: false,
-          disabled: busy || !previewMap,
+          // No blank page: disabled until the preview has drawn the map's layers.
+          disabled: busy || !ready,
           onClick: handleExport,
         },
       ]}
@@ -142,6 +143,7 @@ export default function PrintModal({
       {/* Above the two columns: visible without scrolling the form. */}
       <div role="status" className="print-modal__status">
         {busy && <p className={fr.cx('fr-sr-only')}>{PRINT_LABELS.busy}</p>}
+        {isOpen && !ready && <p className={fr.cx('fr-sr-only')}>{PRINT_LABELS.previewLoading}</p>}
         {status.kind === 'success' && (
           <Alert
             className="print-modal__alert"
@@ -239,6 +241,14 @@ export default function PrintModal({
         </div>
         <div className="print-modal__preview">
           <div className="print-modal__paper" style={paperStyle}>
+            {!ready && (
+              <p
+                className={`${fr.cx('fr-text--sm', 'fr-mb-0')} print-modal__loading`}
+                aria-hidden="true"
+              >
+                {PRINT_LABELS.previewLoading}
+              </p>
+            )}
             <div className="print-modal__page" style={pageStyle}>
               {printedTitle && (
                 <div className="print-modal__title" aria-hidden="true">

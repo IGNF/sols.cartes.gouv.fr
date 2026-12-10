@@ -20,6 +20,7 @@ import {
   exportFileName,
   exportPrintMap,
   fileSlug,
+  followMainMapLayers,
   MapExportError,
   mapArea,
   pageToPdf,
@@ -150,7 +151,7 @@ describe('createPreviewMap', () => {
       view: new View({ center: [1000, 2000], zoom: 7, rotation: 0.5 }),
     });
     const target = document.createElement('div');
-    const { previewMap, scaleControl } = createPreviewMap(target, main);
+    const { previewMap, scaleControl, dispose } = createPreviewMap(target, main);
     expect(previewMap.getTargetElement()).toBe(target);
     expect(previewMap.getView().getCenter()).toEqual([1000, 2000]);
     expect(previewMap.getView().getZoom()).toBe(7);
@@ -158,8 +159,10 @@ describe('createPreviewMap', () => {
     expect(previewMap.getControls().getArray()).toEqual([scaleControl]);
     expect(scaleControl).toBeInstanceOf(ScaleLine);
     expect((previewMap.getLayers().item(0) as TileLayer).getSource()).toBe(source);
-    previewMap.setTarget(undefined);
-    previewMap.dispose();
+    const clone = previewMap.getAllLayers()[0];
+    dispose();
+    expect(previewMap.getTargetElement()).toBeNull();
+    expect(clone?.getSource()).toBeNull();
     main.dispose();
     vi.unstubAllGlobals();
   });
@@ -187,10 +190,11 @@ describe('createPreviewMap', () => {
     ];
     const before = listeners();
     for (let i = 0; i < 3; i += 1) {
-      const { previewMap } = createPreviewMap(document.createElement('div'), main);
+      const preview = createPreviewMap(document.createElement('div'), main);
       expect(listeners()).toEqual(before.map((count) => count + 1));
-      disposePreviewMap(previewMap);
-      expect(previewMap.getTargetElement()).toBeNull();
+      if (i < 2) preview.dispose();
+      else disposePreviewMap(preview.previewMap);
+      expect(preview.previewMap.getTargetElement()).toBeNull();
     }
     expect(listeners()).toEqual(before);
     expect(mainTile.getSource()).toBe(tileSource);
@@ -198,6 +202,81 @@ describe('createPreviewMap', () => {
     expect(tileSource.getState()).toBe('ready');
     main.dispose();
     vi.unstubAllGlobals();
+  });
+});
+
+describe('followMainMapLayers', () => {
+  beforeEach(() => {
+    // OpenLayers creates a ResizeObserver with every map; jsdom has none.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Main and preview maps without target (no rendering, no ResizeObserver). */
+  function maps(layers: TileLayer[] = []) {
+    const main = new OlMap({ layers, view: new View({ center: [0, 0], zoom: 5 }) });
+    const preview = new OlMap({ view: new View({ center: [0, 0], zoom: 5 }) });
+    return { main, preview };
+  }
+  const sources = (map: OlMap) => map.getAllLayers().map((layer) => layer.getSource());
+
+  it('ajoute à l’aperçu le fond arrivé après l’ouverture (aperçu resté vide auparavant)', () => {
+    const { main, preview } = maps();
+    const stop = followMainMapLayers(preview, main);
+    expect(preview.getLayers().getLength()).toBe(0);
+    const base = new TileLayer({ source: new XYZ() });
+    main.addLayer(base);
+    expect(sources(preview)).toEqual([base.getSource()]);
+    expect(preview.getAllLayers()[0]).not.toBe(base);
+    stop();
+  });
+
+  it('suit les couches retirées, masquées, réaffichées et leur opacité, groupes compris', () => {
+    const base = new TileLayer({ source: new XYZ() });
+    const overlay = new TileLayer({ source: new XYZ() });
+    const { main, preview } = maps([base, overlay]);
+    const stop = followMainMapLayers(preview, main);
+    expect(sources(preview)).toEqual([base.getSource(), overlay.getSource()]);
+    overlay.setVisible(false);
+    expect(sources(preview)).toEqual([base.getSource()]);
+    overlay.setVisible(true);
+    overlay.setOpacity(0.4);
+    expect(preview.getAllLayers()[1]?.getOpacity()).toBe(0.4);
+    main.removeLayer(base);
+    expect(sources(preview)).toEqual([overlay.getSource()]);
+    const inGroup = new TileLayer({ source: new XYZ() });
+    const group = new LayerGroup();
+    main.addLayer(group);
+    group.getLayers().push(inGroup);
+    expect(sources(preview)).toEqual([overlay.getSource(), inGroup.getSource()]);
+    stop();
+  });
+
+  it('libère les copies remplacées, et ne suit plus rien une fois arrêté', () => {
+    const source = new XYZ();
+    const base = new TileLayer({ source });
+    const { main, preview } = maps([base]);
+    const before = source.getListeners('change')?.length ?? 0;
+    const stop = followMainMapLayers(preview, main);
+    const firstClone = preview.getAllLayers()[0];
+    base.setOpacity(0.5);
+    expect(preview.getAllLayers()[0]).not.toBe(firstClone);
+    expect(firstClone?.getSource()).toBeNull();
+    expect(source.getListeners('change')?.length ?? 0).toBe(before + 1);
+    base.set('title', 'Plan IGN');
+    expect(preview.getAllLayers()).toHaveLength(1);
+    stop();
+    main.addLayer(new TileLayer({ source: new XYZ() }));
+    expect(preview.getAllLayers()).toHaveLength(1);
   });
 });
 
@@ -436,6 +515,7 @@ describe('exportPrintMap', () => {
     const target = document.createElement('div');
     target.innerHTML = `<div class="${PRINT_SCALE_LINE_CLASS}-inner" style="width: 50px">1 km</div>`;
     const preview = {
+      getLayers: () => ({ getLength: () => 1 }),
       getViewport: () => document.createElement('div'),
       getTargetElement: () => target,
       getSize: () => [200, 300],
@@ -457,5 +537,29 @@ describe('exportPrintMap', () => {
     expect(types).toEqual(['image/jpeg', 'image/jpeg']);
     expect(downloads).toEqual(['carte-des-sols.jpeg', 'carte-des-sols.pdf']);
     expect(context.fillText).toHaveBeenCalledWith('1 km', expect.any(Number), expect.any(Number));
+  });
+
+  it('refuse d’exporter un aperçu sans couche (page blanche)', async () => {
+    const renderSync = vi.fn();
+    const empty = {
+      getLayers: () => ({ getLength: () => 0 }),
+      renderSync,
+    } as unknown as OlMap;
+    await expect(
+      exportPrintMap(
+        empty,
+        {
+          orientation: 'portrait',
+          paper: 'A4',
+          marginMm: 5,
+          title: '',
+          showScale: false,
+          fileTitle: 'Carte',
+          format: 'PNG',
+        },
+        1,
+      ),
+    ).rejects.toBeInstanceOf(MapExportError);
+    expect(renderSync).not.toHaveBeenCalled();
   });
 });

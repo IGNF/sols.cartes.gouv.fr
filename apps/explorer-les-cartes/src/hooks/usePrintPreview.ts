@@ -1,14 +1,9 @@
 import { useIsModalOpen } from '@codegouvfr/react-dsfr/Modal/useIsModalOpen';
 import type OlMap from 'ol/Map';
-import type ScaleLine from 'ol/control/ScaleLine';
+import { unByKey } from 'ol/Observable';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { createPreviewMap, disposePreviewMap } from '../map/exportMap';
+import { createPreviewMap, type PrintPreview } from '../map/exportMap';
 import { useMapStore } from '../store/useMapStore';
-
-interface PrintPreview {
-  previewMap: OlMap;
-  scaleControl: ScaleLine;
-}
 
 interface UsePrintPreviewOptions {
   /** Whether the preview shows its scale line (« Désactiver l’échelle » unchecked). */
@@ -21,20 +16,29 @@ interface UsePrintPreviewOptions {
   createPreview?: (target: HTMLElement, mainMap: OlMap) => PrintPreview;
 }
 
+export interface PrintPreviewState {
+  /** The preview map, null while the modal is closed. */
+  previewMap: OlMap | null;
+  /** The preview has drawn at least one layer since its layers last changed: it can be exported. */
+  ready: boolean;
+  isOpen: boolean;
+}
+
 /**
  * Preview map of the print dialog, as in guichet-collaboratif's ExportMapModal: created from the main map
- * (store) when the DSFR modal is disclosed, once the dialog is laid out, and disposed when it is concealed
- * or unmounted (cloned layers included). OpenLayers follows the size of its element (orientation, margins,
- * title band, window) by its own ResizeObserver. Shows or hides the scale line. Returns the preview map,
- * null while the modal is closed.
+ * (store) when the DSFR modal is disclosed, once the dialog is laid out, and disposed (layers included)
+ * when it is concealed or unmounted. Its layers follow the main map's while it is open (createPreviewMap).
+ * OpenLayers follows the size of its element by its own ResizeObserver. Shows or hides the scale line.
  */
 export default function usePrintPreview(
   modal: { id: string; isOpenedByDefault: boolean },
   targetRef: RefObject<HTMLElement | null>,
   { showScale, onOpen, onClose, createPreview = createPreviewMap }: UsePrintPreviewOptions,
-): OlMap | null {
+): PrintPreviewState {
   const previewRef = useRef<PrintPreview | null>(null);
   const [previewMap, setPreviewMap] = useState<OlMap | null>(null);
+  /** Preview map that has rendered layers (compared with previewMap: a new preview starts not ready). */
+  const [renderedMap, setRenderedMap] = useState<OlMap | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const destroy = useCallback(() => {
@@ -42,11 +46,11 @@ export default function usePrintPreview(
     timerRef.current = null;
     const preview = previewRef.current;
     previewRef.current = null;
-    if (preview) disposePreviewMap(preview.previewMap);
+    preview?.dispose();
     setPreviewMap(null);
   }, []);
 
-  useIsModalOpen(modal, {
+  const isOpen = useIsModalOpen(modal, {
     onDisclose: () => {
       onOpen?.();
       // After the DSFR script has shown the dialog: the preview element has its size.
@@ -81,5 +85,20 @@ export default function usePrintPreview(
     }
   }, [previewMap, showScale]);
 
-  return previewMap;
+  // Ready once a render completes with layers; not ready again while its layers are being replaced.
+  useEffect(() => {
+    if (!previewMap) return undefined;
+    const layers = previewMap.getLayers();
+    const keys = [
+      layers.on('change:length', () => setRenderedMap(null)),
+      previewMap.on('rendercomplete', () =>
+        setRenderedMap(layers.getLength() > 0 ? previewMap : null),
+      ),
+    ];
+    // A render may have completed before these listeners: ask for another one.
+    previewMap.render();
+    return () => unByKey(keys);
+  }, [previewMap]);
+
+  return { previewMap, ready: previewMap !== null && renderedMap === previewMap, isOpen };
 }

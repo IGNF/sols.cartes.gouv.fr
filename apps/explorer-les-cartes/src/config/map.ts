@@ -547,6 +547,8 @@ export const PRINT_LABELS = {
   previewHint:
     'Déplacez ou zoomez l’aperçu (souris, flèches, touches + et -) pour cadrer la carte imprimée.',
   busy: 'Préparation de la carte…',
+  /** Shown while the preview has not drawn the map's layers (export disabled meanwhile). */
+  previewLoading: 'Chargement de l’aperçu de la carte…',
   success: 'Export réussi',
   error: 'Erreur lors de l’export',
   exportFailed:

@@ -1,4 +1,7 @@
+import type Collection from 'ol/Collection';
+import type { EventsKey } from 'ol/events';
 import OlMap from 'ol/Map';
+import type { ObjectEvent } from 'ol/Object';
 import { unByKey } from 'ol/Observable';
 import View from 'ol/View';
 import ScaleLine from 'ol/control/ScaleLine';
@@ -195,20 +198,90 @@ export function cloneLayers(layers: BaseLayer[]): BaseLayer[] {
     .filter((layer): layer is BaseLayer => layer !== null);
 }
 
+/** Every layer of a list, the layers of groups included (children before their group). */
+function flattenLayers(layers: BaseLayer[]): BaseLayer[] {
+  return layers.flatMap((layer) =>
+    layer instanceof LayerGroup ? [...flattenLayers(layer.getLayers().getArray()), layer] : [layer],
+  );
+}
+
 /**
- * Preview map of the print dialog: the main map's visible layers and view (centre, zoom, rotation), a
- * metric scale line and no other control. It can be panned and zoomed (mouse, and keyboard once focused)
- * to frame the printed map, with the same interactions as the main map.
+ * Disposes layers, groups included: `Map.dispose()` leaves the layers alive, and each clone listens to the
+ * main map's shared source until `Layer.dispose()` (which only detaches the clone: `setSource(null)` on the
+ * clone, the source and the main map's layers are untouched).
  */
-export function createPreviewMap(
-  target: HTMLElement,
-  mainMap: OlMap,
-): { previewMap: OlMap; scaleControl: ScaleLine } {
+function disposeLayers(layers: BaseLayer[]): void {
+  flattenLayers(layers).forEach((layer) => layer.dispose());
+}
+
+/** Layer properties that change what the preview draws (`ol/layer/Property`, plus the source). */
+const DRAWN_LAYER_PROPERTIES = new Set([
+  'opacity',
+  'visible',
+  'extent',
+  'zIndex',
+  'maxResolution',
+  'minResolution',
+  'maxZoom',
+  'minZoom',
+  'source',
+]);
+
+/**
+ * Keeps the preview's layers a copy of the main map's visible layers while the dialog is open: layers added
+ * or removed (groups included), shown or hidden, or whose drawing properties change are copied again. The
+ * dialog can open before the base layer is on the main map (the GPF capabilities can answer late): a copy
+ * taken once at opening then stayed empty. Returns the function that stops following.
+ */
+export function followMainMapLayers(previewMap: OlMap, mainMap: OlMap): () => void {
+  let keys: EventsKey[] = [];
+  const watch = (collection: Collection<BaseLayer>) => {
+    keys.push(collection.on('add', sync), collection.on('remove', sync));
+    collection.forEach((layer) => {
+      keys.push(
+        layer.on('propertychange', (event: ObjectEvent) => {
+          if (DRAWN_LAYER_PROPERTIES.has(event.key)) sync();
+        }),
+      );
+      if (layer instanceof LayerGroup) watch(layer.getLayers());
+    });
+  };
+  function sync() {
+    unByKey(keys);
+    keys = [];
+    const layers = previewMap.getLayers();
+    const previous = layers.getArray().slice();
+    layers.clear();
+    layers.extend(cloneLayers(mainMap.getLayers().getArray()));
+    disposeLayers(previous);
+    watch(mainMap.getLayers());
+  }
+  sync();
+  return () => {
+    unByKey(keys);
+    keys = [];
+  };
+}
+
+/** Preview map of the print dialog, and how to release it. */
+export interface PrintPreview {
+  previewMap: OlMap;
+  scaleControl: ScaleLine;
+  /** Stops following the main map, then disposes the preview map and its layers. */
+  dispose: () => void;
+}
+
+/**
+ * Preview map of the print dialog: the main map's visible layers (followed while it is open) and view
+ * (centre, zoom, rotation), a metric scale line and no other control. It can be panned and zoomed (mouse,
+ * and keyboard once focused) to frame the printed map, with the same interactions as the main map.
+ */
+export function createPreviewMap(target: HTMLElement, mainMap: OlMap): PrintPreview {
   const view = mainMap.getView();
   const scaleControl = new ScaleLine({ units: 'metric', className: PRINT_SCALE_LINE_CLASS });
   const previewMap = new OlMap({
     target,
-    layers: cloneLayers(mainMap.getLayers().getArray()),
+    layers: [],
     controls: [scaleControl],
     interactions: createMapInteractions(target),
     view: new View({
@@ -220,24 +293,22 @@ export function createPreviewMap(
       maxZoom: view.getMaxZoom(),
     }),
   });
-  return { previewMap, scaleControl };
+  const stopFollowing = followMainMapLayers(previewMap, mainMap);
+  return {
+    previewMap,
+    scaleControl,
+    dispose: () => {
+      stopFollowing();
+      disposePreviewMap(previewMap);
+    },
+  };
 }
 
-/**
- * Disposes a preview map and its cloned layers, groups included: `Map.dispose()` leaves the layers alive,
- * and each clone listens to the main map's shared source until `Layer.dispose()` (which only detaches the
- * clone: `setSource(null)` on the clone, the source and the main map's layers are untouched).
- */
+/** Disposes a preview map and its cloned layers (disposeLayers). */
 export function disposePreviewMap(map: OlMap): void {
-  const layers: BaseLayer[] = [];
-  const collect = (list: BaseLayer[]) =>
-    list.forEach((layer) => {
-      if (layer instanceof LayerGroup) collect(layer.getLayers().getArray());
-      layers.push(layer);
-    });
-  collect(map.getLayers().getArray());
+  const layers = map.getLayers().getArray().slice();
   map.setTarget(undefined);
-  layers.forEach((layer) => layer.dispose());
+  disposeLayers(layers);
   map.dispose();
 }
 
@@ -441,6 +512,10 @@ export async function exportPrintMap(
   { format, showScale, fileTitle, ...layout }: PrintExportOptions,
   pixelRatio = window.devicePixelRatio || 1,
 ): Promise<string> {
+  // Never a blank page: the preview has no layer while the main map has none yet.
+  if (previewMap.getLayers().getLength() === 0) {
+    throw new MapExportError('la carte n’a encore aucune couche affichée.');
+  }
   const mapCanvas = await renderMapCanvas(previewMap, PRINT_RENDER_TIMEOUT_MS, pixelRatio);
   const scaleBar = showScale ? readScaleBar(previewMap) : null;
   const page = composePrintCanvas(mapCanvas, { ...layout, scaleBar }, pixelRatio);
