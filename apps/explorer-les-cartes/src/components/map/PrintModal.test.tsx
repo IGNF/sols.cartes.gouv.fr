@@ -18,6 +18,7 @@ function fakePreview() {
   const previewMap = {
     setTarget: vi.fn(),
     dispose: vi.fn(),
+    getLayers: () => ({ getArray: () => [] }),
     updateSize: vi.fn(),
     getControls: () => ({ getArray: () => controls }),
     addControl: vi.fn((control: unknown) => controls.push(control)),
@@ -228,5 +229,44 @@ describe('PrintModal', () => {
       dialog?.dispatchEvent(new Event('dsfr.disclose'));
     });
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('ne rapporte pas dans la session suivante un export fini après la fermeture', async () => {
+    const user = userEvent.setup();
+    let fail: (error: Error) => void = () => {};
+    const runExport = vi.fn(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const { dialog } = await renderOpen(runExport);
+    await user.click(screen.getByRole('button', { name: PRINT_LABELS.validate }));
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.conceal'));
+    });
+    act(() => {
+      dialog?.dispatchEvent(new Event('dsfr.disclose'));
+    });
+    await act(async () => {
+      fail(new MapExportError('trop tard.'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('ne crée pas d’aperçu si la fenêtre est démontée avant sa mise en page', async () => {
+    const createPreview = vi.fn(() => fakePreview());
+    const timers = vi.spyOn(globalThis, 'clearTimeout');
+    render(<PrintModal createPreview={createPreview} runExport={vi.fn()} />);
+    act(() => {
+      document.getElementById(DIALOG_ID)?.dispatchEvent(new Event('dsfr.disclose'));
+    });
+    cleanup();
+    expect(timers).toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(createPreview).not.toHaveBeenCalled();
+    timers.mockRestore();
   });
 });

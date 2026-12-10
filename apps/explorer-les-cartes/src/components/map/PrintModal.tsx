@@ -60,11 +60,21 @@ export default function PrintModal({
   const previewRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
 
-  const resetStatus = useCallback(() => setStatus({ kind: 'idle' }), []);
+  /** Opening session of the dialog: an export still running when it closes reports nothing afterwards. */
+  const sessionRef = useRef(0);
+  const handleOpen = useCallback(() => {
+    sessionRef.current += 1;
+    setStatus({ kind: 'idle' });
+  }, []);
+  const handleClose = useCallback(() => {
+    sessionRef.current += 1;
+    setStatus({ kind: 'idle' });
+    restorePrintModalFocus();
+  }, []);
   const previewMap = usePrintPreview(printModal, previewRef, {
     showScale,
-    onOpen: resetStatus,
-    onClose: restorePrintModalFocus,
+    onOpen: handleOpen,
+    onClose: handleClose,
     createPreview,
   });
 
@@ -92,6 +102,10 @@ export default function PrintModal({
 
   const handleExport = () => {
     if (!previewMap || busy) return;
+    const session = sessionRef.current;
+    const report = (next: ExportStatus) => {
+      if (session === sessionRef.current) setStatus(next);
+    };
     setStatus({ kind: 'busy' });
     runExport(previewMap, {
       orientation,
@@ -102,9 +116,9 @@ export default function PrintModal({
       format,
       fileTitle: title,
     }).then(
-      () => setStatus({ kind: 'success' }),
+      () => report({ kind: 'success' }),
       (error: unknown) =>
-        setStatus({
+        report({
           kind: 'error',
           detail: error instanceof MapExportError ? error.message : PRINT_LABELS.exportFailed,
         }),

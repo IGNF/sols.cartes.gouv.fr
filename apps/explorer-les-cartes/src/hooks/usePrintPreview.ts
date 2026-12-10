@@ -2,7 +2,7 @@ import { useIsModalOpen } from '@codegouvfr/react-dsfr/Modal/useIsModalOpen';
 import type OlMap from 'ol/Map';
 import type ScaleLine from 'ol/control/ScaleLine';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { createPreviewMap } from '../map/exportMap';
+import { createPreviewMap, disposePreviewMap } from '../map/exportMap';
 import { useMapStore } from '../store/useMapStore';
 
 interface PrintPreview {
@@ -24,8 +24,9 @@ interface UsePrintPreviewOptions {
 /**
  * Preview map of the print dialog, as in guichet-collaboratif's ExportMapModal: created from the main map
  * (store) when the DSFR modal is disclosed, once the dialog is laid out, and disposed when it is concealed
- * or unmounted. Follows the size of its element (orientation, margins, title band, window) and shows or
- * hides its scale line. Returns the preview map, null while the modal is closed.
+ * or unmounted (cloned layers included). OpenLayers follows the size of its element (orientation, margins,
+ * title band, window) by its own ResizeObserver. Shows or hides the scale line. Returns the preview map,
+ * null while the modal is closed.
  */
 export default function usePrintPreview(
   modal: { id: string; isOpenedByDefault: boolean },
@@ -34,14 +35,14 @@ export default function usePrintPreview(
 ): OlMap | null {
   const previewRef = useRef<PrintPreview | null>(null);
   const [previewMap, setPreviewMap] = useState<OlMap | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const destroy = useCallback(() => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = null;
     const preview = previewRef.current;
     previewRef.current = null;
-    if (preview) {
-      preview.previewMap.setTarget(undefined);
-      preview.previewMap.dispose();
-    }
+    if (preview) disposePreviewMap(preview.previewMap);
     setPreviewMap(null);
   }, []);
 
@@ -49,7 +50,9 @@ export default function usePrintPreview(
     onDisclose: () => {
       onOpen?.();
       // After the DSFR script has shown the dialog: the preview element has its size.
-      setTimeout(() => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
         const target = targetRef.current;
         const mainMap = useMapStore.getState().map;
         if (!target || !mainMap) return;
@@ -77,14 +80,6 @@ export default function usePrintPreview(
       previewMap.removeControl(preview.scaleControl);
     }
   }, [previewMap, showScale]);
-
-  useEffect(() => {
-    const target = targetRef.current;
-    if (!previewMap || !target || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => previewMap.updateSize());
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [previewMap, targetRef]);
 
   return previewMap;
 }

@@ -9,11 +9,13 @@ import VectorSource from 'ol/source/Vector';
 import XYZ from 'ol/source/XYZ';
 import View from 'ol/View';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRINT_DOWNLOAD_REVOKE_DELAY_MS } from '../config/map';
 import {
   canvasToBlob,
   cloneLayers,
   composePrintCanvas,
   createPreviewMap,
+  disposePreviewMap,
   downloadBlob,
   exportFileName,
   exportPrintMap,
@@ -161,6 +163,42 @@ describe('createPreviewMap', () => {
     main.dispose();
     vi.unstubAllGlobals();
   });
+
+  it('libère les couches copiées sans toucher aux sources partagées ni à la carte principale', () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const tileSource = new XYZ();
+    const vectorSource = new VectorSource();
+    const mainTile = new TileLayer({ source: tileSource });
+    const mainVector = new VectorLayer({ source: vectorSource });
+    const main = new OlMap({
+      layers: [mainTile, new LayerGroup({ layers: [mainVector] })],
+      view: new View({ center: [0, 0], zoom: 5 }),
+    });
+    const listeners = () => [
+      tileSource.getListeners('change')?.length ?? 0,
+      vectorSource.getListeners('change')?.length ?? 0,
+    ];
+    const before = listeners();
+    for (let i = 0; i < 3; i += 1) {
+      const { previewMap } = createPreviewMap(document.createElement('div'), main);
+      expect(listeners()).toEqual(before.map((count) => count + 1));
+      disposePreviewMap(previewMap);
+      expect(previewMap.getTargetElement()).toBeNull();
+    }
+    expect(listeners()).toEqual(before);
+    expect(mainTile.getSource()).toBe(tileSource);
+    expect(mainVector.getSource()).toBe(vectorSource);
+    expect(tileSource.getState()).toBe('ready');
+    main.dispose();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('readScaleBar', () => {
@@ -224,11 +262,33 @@ describe('renderMapCanvas', () => {
       once: (_event: string, listener: () => void) => listener(),
       renderSync: vi.fn(),
     } as unknown as OlMap;
-    const canvas = await renderMapCanvas(map);
+    const canvas = await renderMapCanvas(map, 1000, 1);
     expect(canvas.width).toBe(10);
     expect(context.drawImage).toHaveBeenCalledTimes(1);
     expect(context.setTransform).toHaveBeenCalledWith(1, 0, 0, 1, 5, 6);
     expect(context.fillRect).toHaveBeenCalledWith(0, 0, 10, 10);
+    getContext.mockRestore();
+  });
+
+  it('rend en pixels physiques : taille et transformation multipliées par le pixelRatio', async () => {
+    const context = fakeContext();
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const viewport = document.createElement('div');
+    // OpenLayers draws a layer at size × pixelRatio and scales its canvas back by 1 / pixelRatio.
+    viewport.innerHTML =
+      '<div class="ol-layer"><canvas width="20" height="16" style="transform: matrix(0.5, 0, 0, 0.5, 3, 4)"></canvas></div><div class="ol-layer"><canvas width="20" height="16"></canvas></div>';
+    const map = {
+      getViewport: () => viewport,
+      getSize: () => [10, 8],
+      once: (_event: string, listener: () => void) => listener(),
+      renderSync: vi.fn(),
+    } as unknown as OlMap;
+    const canvas = await renderMapCanvas(map, 1000, 2);
+    expect([canvas.width, canvas.height]).toEqual([20, 16]);
+    expect(context.setTransform).toHaveBeenNthCalledWith(1, 1, 0, 0, 1, 6, 8);
+    expect(context.setTransform).toHaveBeenNthCalledWith(2, 2, 0, 0, 2, 0, 0);
     getContext.mockRestore();
   });
 });
@@ -338,7 +398,9 @@ describe('encodage et téléchargement', () => {
     downloadBlob(new Blob(['x']), 'carte.png');
     expect(names).toEqual(['carte.png blob:carte']);
     expect(document.querySelector('a[download]')).toBeNull();
-    vi.runAllTimers();
+    vi.advanceTimersByTime(1000);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(PRINT_DOWNLOAD_REVOKE_DELAY_MS);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:carte');
     vi.useRealTimers();
     vi.unstubAllGlobals();

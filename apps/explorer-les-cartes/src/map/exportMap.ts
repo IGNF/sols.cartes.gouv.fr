@@ -9,6 +9,7 @@ import TileLayer from 'ol/layer/Tile';
 import VectorLayer from 'ol/layer/Vector';
 import VectorTileLayer from 'ol/layer/VectorTile';
 import {
+  PRINT_DOWNLOAD_REVOKE_DELAY_MS,
   PRINT_JPEG_QUALITY,
   PRINT_PAPER_SIZES_MM,
   PRINT_RENDER_TIMEOUT_MS,
@@ -90,13 +91,17 @@ export function paperSizePx(
 
 /**
  * Renders a map into one canvas, composing the canvas of every layer with its opacity and transform, as
- * the OpenLayers "export map" example does. Rejects when the map has no size or a tile is still loading
- * after `timeoutMs` (the GPF can accept a tile request and never answer).
+ * the OpenLayers "export map" example does. The canvas is in device pixels (CSS size × `pixelRatio`, the
+ * resolution of the layer canvases, whose style transform scales them by 1 / pixelRatio). Rejects when the
+ * map has no size or a tile is still loading after `timeoutMs` (the GPF can accept a tile request and
+ * never answer).
  */
 export function renderMapCanvas(
   map: OlMap,
   timeoutMs = PRINT_RENDER_TIMEOUT_MS,
+  pixelRatio = window.devicePixelRatio || 1,
 ): Promise<HTMLCanvasElement> {
+  const pr = pixelRatio;
   const viewport = map.getViewport();
   return new Promise((resolve, reject) => {
     if (!viewport) {
@@ -113,8 +118,8 @@ export function renderMapCanvas(
         const [width, height] = map.getSize() ?? [];
         if (!width || !height) throw new MapExportError('la carte n’a pas de taille.');
         const target = document.createElement('canvas');
-        target.width = width;
-        target.height = height;
+        target.width = Math.round(width * pr);
+        target.height = Math.round(height * pr);
         const context = target.getContext('2d');
         if (!context) throw new MapExportError('le navigateur ne fournit pas de canvas 2D.');
         viewport
@@ -130,9 +135,9 @@ export function renderMapCanvas(
               .map(Number);
             if (matrix && matrix.length === 6) {
               const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrix;
-              context.setTransform(a, b, c, d, e, f);
+              context.setTransform(a * pr, b * pr, c * pr, d * pr, e * pr, f * pr);
             } else {
-              context.setTransform(1, 0, 0, 1, 0, 0);
+              context.setTransform(pr, 0, 0, pr, 0, 0);
             }
             const background = parent?.style.backgroundColor;
             if (background) {
@@ -216,6 +221,24 @@ export function createPreviewMap(
     }),
   });
   return { previewMap, scaleControl };
+}
+
+/**
+ * Disposes a preview map and its cloned layers, groups included: `Map.dispose()` leaves the layers alive,
+ * and each clone listens to the main map's shared source until `Layer.dispose()` (which only detaches the
+ * clone: `setSource(null)` on the clone, the source and the main map's layers are untouched).
+ */
+export function disposePreviewMap(map: OlMap): void {
+  const layers: BaseLayer[] = [];
+  const collect = (list: BaseLayer[]) =>
+    list.forEach((layer) => {
+      if (layer instanceof LayerGroup) collect(layer.getLayers().getArray());
+      layers.push(layer);
+    });
+  collect(map.getLayers().getArray());
+  map.setTarget(undefined);
+  layers.forEach((layer) => layer.dispose());
+  map.dispose();
 }
 
 /** Scale shown on the preview: its text and its width as a fraction of the map width. */
@@ -382,7 +405,8 @@ export function downloadBlob(blob: Blob, fileName: string): void {
   document.body.append(anchor);
   anchor.click();
   anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Revoked later: revoking at once can cancel a large download that has not started reading it yet.
+  setTimeout(() => URL.revokeObjectURL(url), PRINT_DOWNLOAD_REVOKE_DELAY_MS);
 }
 
 /** File-name-safe version of a title ("Carte des sols" → "carte-des-sols"). */
@@ -417,7 +441,7 @@ export async function exportPrintMap(
   { format, showScale, fileTitle, ...layout }: PrintExportOptions,
   pixelRatio = window.devicePixelRatio || 1,
 ): Promise<string> {
-  const mapCanvas = await renderMapCanvas(previewMap);
+  const mapCanvas = await renderMapCanvas(previewMap, PRINT_RENDER_TIMEOUT_MS, pixelRatio);
   const scaleBar = showScale ? readScaleBar(previewMap) : null;
   const page = composePrintCanvas(mapCanvas, { ...layout, scaleBar }, pixelRatio);
   const blob =

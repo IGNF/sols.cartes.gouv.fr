@@ -512,6 +512,8 @@ export const PRINT_DEFAULTS = {
 
 /** Output resolution of the printed page (guichet: 120 dpi, times the screen's pixel ratio). */
 export const PRINT_RESOLUTION_DPI = 120;
+/** Delay before the object URL of an exported file is revoked (an immediate revoke can cancel the download). */
+export const PRINT_DOWNLOAD_REVOKE_DELAY_MS = 10_000;
 /** JPEG quality of the JPEG export and of the image embedded in the PDF (guichet: 0.98). */
 export const PRINT_JPEG_QUALITY = 0.98;
 
