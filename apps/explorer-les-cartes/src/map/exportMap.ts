@@ -1,4 +1,7 @@
+import type Collection from 'ol/Collection';
+import type { EventsKey } from 'ol/events';
 import OlMap from 'ol/Map';
+import type { ObjectEvent } from 'ol/Object';
 import { unByKey } from 'ol/Observable';
 import View from 'ol/View';
 import ScaleLine from 'ol/control/ScaleLine';
@@ -157,9 +160,10 @@ export function renderMapCanvas(
   });
 }
 
-/** Same layer, same source (tiles are shared with the main map), for the preview map. */
-function cloneLayer(layer: BaseLayer): BaseLayer | null {
+/** Same layer (visibility included), same source (tiles are shared with the main map), for the preview. */
+function cloneLayer(layer: BaseLayer, registry?: WeakMap<BaseLayer, BaseLayer>): BaseLayer | null {
   const common = {
+    visible: layer.getVisible(),
     opacity: layer.getOpacity(),
     zIndex: layer.getZIndex(),
     extent: layer.getExtent(),
@@ -168,47 +172,167 @@ function cloneLayer(layer: BaseLayer): BaseLayer | null {
     minResolution: layer.getMinResolution(),
     maxResolution: layer.getMaxResolution(),
   };
+  let clone: BaseLayer | null = null;
   if (layer instanceof LayerGroup) {
-    const layers = cloneLayers(layer.getLayers().getArray());
-    return layers.length > 0 ? new LayerGroup({ ...common, layers }) : null;
-  }
-  if (layer instanceof TileLayer) return new TileLayer({ ...common, source: layer.getSource() });
-  if (layer instanceof VectorTileLayer) {
-    return new VectorTileLayer({
+    clone = new LayerGroup({
+      ...common,
+      layers: cloneLayers(layer.getLayers().getArray(), registry),
+    });
+  } else if (layer instanceof TileLayer) {
+    clone = new TileLayer({ ...common, source: layer.getSource() });
+  } else if (layer instanceof VectorTileLayer) {
+    clone = new VectorTileLayer({
       ...common,
       source: layer.getSource() ?? undefined,
       style: layer.getStyle(),
     });
+  } else if (layer instanceof VectorLayer) {
+    clone = new VectorLayer({ ...common, source: layer.getSource(), style: layer.getStyle() });
+  } else if (layer instanceof ImageLayer) {
+    clone = new ImageLayer({ ...common, source: layer.getSource() });
   }
-  if (layer instanceof VectorLayer) {
-    return new VectorLayer({ ...common, source: layer.getSource(), style: layer.getStyle() });
-  }
-  if (layer instanceof ImageLayer) return new ImageLayer({ ...common, source: layer.getSource() });
-  return null;
-}
-
-/** Copies of the visible layers (groups included), in the same order; unknown layer types are left out. */
-export function cloneLayers(layers: BaseLayer[]): BaseLayer[] {
-  return layers
-    .filter((layer) => layer.getVisible())
-    .map(cloneLayer)
-    .filter((layer): layer is BaseLayer => layer !== null);
+  if (clone) registry?.set(layer, clone);
+  return clone;
 }
 
 /**
- * Preview map of the print dialog: the main map's visible layers and view (centre, zoom, rotation), a
- * metric scale line and no other control. It can be panned and zoomed (mouse, and keyboard once focused)
- * to frame the printed map, with the same interactions as the main map.
+ * Copies of the layers (groups included, hidden ones too: their visibility is copied and followed), in the
+ * same order; unknown layer types are left out. `registry` records the copy of each original layer.
  */
-export function createPreviewMap(
-  target: HTMLElement,
+export function cloneLayers(
+  layers: BaseLayer[],
+  registry?: WeakMap<BaseLayer, BaseLayer>,
+): BaseLayer[] {
+  return layers
+    .map((layer) => cloneLayer(layer, registry))
+    .filter((layer): layer is BaseLayer => layer !== null);
+}
+
+/** Every layer of a list, the layers of groups included (children before their group). */
+function flattenLayers(layers: BaseLayer[]): BaseLayer[] {
+  return layers.flatMap((layer) =>
+    layer instanceof LayerGroup ? [...flattenLayers(layer.getLayers().getArray()), layer] : [layer],
+  );
+}
+
+/**
+ * Disposes layers, groups included: `Map.dispose()` leaves the layers alive, and each clone listens to the
+ * main map's shared source until `Layer.dispose()` (which only detaches the clone: `setSource(null)` on the
+ * clone, the source and the main map's layers are untouched).
+ */
+function disposeLayers(layers: BaseLayer[]): void {
+  flattenLayers(layers).forEach((layer) => layer.dispose());
+}
+
+/**
+ * What a map shows: `none` (no layer at all, e.g. the base layer not added yet), `hidden` (layers, none
+ * visible: each one or one of its groups hidden), `visible` (at least one visible layer).
+ */
+export function layersShown(map: OlMap): 'none' | 'hidden' | 'visible' {
+  // One entry per layer (not group): shown if it and every group above it are visible.
+  const shown = (layers: BaseLayer[], parentShown: boolean): boolean[] =>
+    layers.flatMap((layer) =>
+      layer instanceof LayerGroup
+        ? shown(layer.getLayers().getArray(), parentShown && layer.getVisible())
+        : [parentShown && layer.getVisible()],
+    );
+  const states = shown(map.getLayers().getArray(), true);
+  if (states.length === 0) return 'none';
+  return states.some(Boolean) ? 'visible' : 'hidden';
+}
+
+/** Copied again (structure): a layer or group added or removed, a source or a group's layer list replaced. */
+const REBUILD_PROPERTIES = new Set(['source', 'layers']);
+/** Updated on the copy in place (`ol/layer/Property`): no new layer, no tile fetched again. */
+const IN_PLACE_PROPERTIES = new Set([
+  'opacity',
+  'visible',
+  'extent',
+  'zIndex',
+  'maxResolution',
+  'minResolution',
+  'maxZoom',
+  'minZoom',
+]);
+
+/** How the preview's layers changed: copied again, or a copy updated in place. */
+export type PreviewLayersChange = 'rebuilt' | 'updated';
+
+/**
+ * Keeps the preview's layers a copy of the main map's while the dialog is open. The dialog can open before
+ * the base layer is on the main map (the GPF capabilities can answer late): a copy taken once at opening
+ * then stayed empty. Layers added or removed (groups included), a source, a group's layer list or the
+ * map's layer group replaced: everything is copied again (replaced copies disposed). Visibility, opacity,
+ * zIndex, extent and resolution limits: the matching copy is updated in place. `onChange` follows each
+ * change. Returns the function that stops following.
+ */
+export function followMainMapLayers(
+  previewMap: OlMap,
   mainMap: OlMap,
-): { previewMap: OlMap; scaleControl: ScaleLine } {
+  onChange: (change: PreviewLayersChange) => void = () => {},
+): () => void {
+  let keys: EventsKey[] = [];
+  let copies = new WeakMap<BaseLayer, BaseLayer>();
+  const watch = (collection: Collection<BaseLayer>) => {
+    keys.push(collection.on('add', sync), collection.on('remove', sync));
+    collection.forEach((layer) => {
+      keys.push(
+        layer.on('propertychange', (event: ObjectEvent) => {
+          if (REBUILD_PROPERTIES.has(event.key)) {
+            sync();
+          } else if (IN_PLACE_PROPERTIES.has(event.key)) {
+            const copy = copies.get(layer);
+            if (!copy) return;
+            copy.set(event.key, layer.get(event.key));
+            onChange('updated');
+          }
+        }),
+      );
+      if (layer instanceof LayerGroup) watch(layer.getLayers());
+    });
+  };
+  function sync() {
+    unByKey(keys);
+    keys = [mainMap.on('change:layergroup', sync)];
+    copies = new WeakMap();
+    const layers = previewMap.getLayers();
+    const previous = layers.getArray().slice();
+    layers.clear();
+    layers.extend(cloneLayers(mainMap.getLayers().getArray(), copies));
+    disposeLayers(previous);
+    watch(mainMap.getLayers());
+    onChange('rebuilt');
+  }
+  sync();
+  return () => {
+    unByKey(keys);
+    keys = [];
+  };
+}
+
+/** Preview map of the print dialog, and how to follow and release it. */
+export interface PrintPreview {
+  previewMap: OlMap;
+  scaleControl: ScaleLine;
+  /** What the main map shows (layersShown): tells a preview still loading from one with nothing to draw. */
+  mainMapLayers: () => 'none' | 'hidden' | 'visible';
+  /** Calls `listener` after each change of the preview's layers; returns the unsubscribe function. */
+  onLayersChange: (listener: (change: PreviewLayersChange) => void) => () => void;
+  /** Stops following the main map, then disposes the preview map and its layers. */
+  dispose: () => void;
+}
+
+/**
+ * Preview map of the print dialog: the main map's layers (followed while it is open) and view (centre, zoom,
+ * rotation), a metric scale line and no other control. It can be panned and zoomed (mouse, and keyboard
+ * once focused) to frame the printed map, with the same interactions as the main map.
+ */
+export function createPreviewMap(target: HTMLElement, mainMap: OlMap): PrintPreview {
   const view = mainMap.getView();
   const scaleControl = new ScaleLine({ units: 'metric', className: PRINT_SCALE_LINE_CLASS });
   const previewMap = new OlMap({
     target,
-    layers: cloneLayers(mainMap.getLayers().getArray()),
+    layers: [],
     controls: [scaleControl],
     interactions: createMapInteractions(target),
     view: new View({
@@ -220,24 +344,31 @@ export function createPreviewMap(
       maxZoom: view.getMaxZoom(),
     }),
   });
-  return { previewMap, scaleControl };
+  const listeners = new Set<(change: PreviewLayersChange) => void>();
+  const stopFollowing = followMainMapLayers(previewMap, mainMap, (change) =>
+    listeners.forEach((listener) => listener(change)),
+  );
+  return {
+    previewMap,
+    scaleControl,
+    mainMapLayers: () => layersShown(mainMap),
+    onLayersChange: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose: () => {
+      listeners.clear();
+      stopFollowing();
+      disposePreviewMap(previewMap);
+    },
+  };
 }
 
-/**
- * Disposes a preview map and its cloned layers, groups included: `Map.dispose()` leaves the layers alive,
- * and each clone listens to the main map's shared source until `Layer.dispose()` (which only detaches the
- * clone: `setSource(null)` on the clone, the source and the main map's layers are untouched).
- */
+/** Disposes a preview map and its cloned layers (disposeLayers). */
 export function disposePreviewMap(map: OlMap): void {
-  const layers: BaseLayer[] = [];
-  const collect = (list: BaseLayer[]) =>
-    list.forEach((layer) => {
-      if (layer instanceof LayerGroup) collect(layer.getLayers().getArray());
-      layers.push(layer);
-    });
-  collect(map.getLayers().getArray());
+  const layers = map.getLayers().getArray().slice();
   map.setTarget(undefined);
-  layers.forEach((layer) => layer.dispose());
+  disposeLayers(layers);
   map.dispose();
 }
 
@@ -441,6 +572,10 @@ export async function exportPrintMap(
   { format, showScale, fileTitle, ...layout }: PrintExportOptions,
   pixelRatio = window.devicePixelRatio || 1,
 ): Promise<string> {
+  // Never a blank page: no visible layer (none yet, or all hidden).
+  if (layersShown(previewMap) !== 'visible') {
+    throw new MapExportError('la carte n’a encore aucune couche affichée.');
+  }
   const mapCanvas = await renderMapCanvas(previewMap, PRINT_RENDER_TIMEOUT_MS, pixelRatio);
   const scaleBar = showScale ? readScaleBar(previewMap) : null;
   const page = composePrintCanvas(mapCanvas, { ...layout, scaleBar }, pixelRatio);

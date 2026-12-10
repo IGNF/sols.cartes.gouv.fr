@@ -496,6 +496,13 @@ export const PRINT_MARGINS_MM = [0, 5, 10] as const;
 export type PrintMargin = (typeof PRINT_MARGINS_MM)[number];
 export const PRINT_FORMATS = ['PNG', 'JPEG', 'PDF'] as const;
 export type PrintFormat = (typeof PRINT_FORMATS)[number];
+/**
+ * State of the print preview (usePrintPreview): `loading` (layers not drawn yet, or the main map has none
+ * yet), `ready` (drawn with at least one visible layer: it can be exported), `empty` (the main map shows no
+ * layer: nothing to print), `timeout` (still not drawn after PRINT_RENDER_TIMEOUT_MS: a GPF tile or the
+ * capabilities never answered).
+ */
+export type PrintPreviewPhase = 'loading' | 'ready' | 'empty' | 'timeout';
 
 /** Initial choices of the print dialog (guichet's defaults). */
 export const PRINT_DEFAULTS = {
@@ -547,6 +554,13 @@ export const PRINT_LABELS = {
   previewHint:
     'Déplacez ou zoomez l’aperçu (souris, flèches, touches + et -) pour cadrer la carte imprimée.',
   busy: 'Préparation de la carte…',
+  /** Why the preview cannot be exported yet (usePrintPreview phases; export disabled meanwhile). */
+  previewPhase: {
+    loading: 'Chargement de l’aperçu de la carte…',
+    empty: 'Aucune couche n’est affichée sur la carte : affichez-en une pour l’imprimer.',
+    timeout:
+      'L’aperçu ne s’est pas chargé à temps : la Géoplateforme ne répond pas pour une partie de la carte. Fermez la fenêtre et réessayez plus tard.',
+  } satisfies Record<Exclude<PrintPreviewPhase, 'ready'>, string>,
   success: 'Export réussi',
   error: 'Erreur lors de l’export',
   exportFailed:

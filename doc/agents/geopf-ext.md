@@ -1451,3 +1451,40 @@ Vérifié dans Chromium (Playwright, serveur de développement, couche `stock_ca
 aperçu dessiné, axe sans violation dans la fenêtre, ordre de tabulation, « + » sur l'aperçu zoome, paysage A3 (proportion 1,414),
 PNG, JPEG et PDF téléchargés, titre et échelle désactivés, Échap ferme et rend le focus à « Imprimer », aperçu libéré, console
 vide. `check:map` : bloc d'impression réécrit (aperçu, un téléchargement par format).
+
+### 20.5 Aperçu vide et mise en page (passe e2e après #116)
+
+- **Symptôme** : environ une ouverture sur huit (1280 × 900, build de production), aperçu sans `<canvas>`, `.ol-layers` vide, seuls
+  le bandeau de titre et l'échelle dessinés, même après 10 s ou « + » ; « Imprimer la carte » actif. L'export produisait alors une
+  **page blanche** (titre, barre d'échelle « 200 km », aucune carte).
+- **Cause** (reproduite) : les couches de l'aperçu étaient copiées **une seule fois** à l'ouverture. Le fond n'est ajouté à la
+  carte qu'à l'arrivée des capacités WMTS ; quand la GPF répond tard (D-carto-1, §8.1) et que la fenêtre est ouverte avant, la
+  carte principale n'a encore aucune couche, la copie est vide et ne se remet jamais à jour. Preuve : capacités retenues 3 s
+  (`page.route`), clic sur « Imprimer » dès qu'il existe : 3 ouvertures vides sur 3 (`ol-layers` à 0 enfant, carte principale
+  dessinée ensuite) ; sans retenue, 0 sur 12 (réponse en ~0,5 s). Ni le délai d'ouverture ni la taille de la cible n'étaient en
+  cause (vue et échelle présentes, cible dimensionnée).
+- **Correctif** :
+  - `followMainMapLayers` (`src/map/exportMap.ts`, appelé par `createPreviewMap`) : tant que la fenêtre est ouverte, l'aperçu
+    suit les couches de la carte. Toutes sont copiées, masquées comprises (visibilité copiée). Changement de **structure**
+    (couche ou groupe ajouté ou retiré, `source` remplacée, liste d'un groupe remplacée par `setLayers`, groupe de la carte
+    remplacé par `setLayerGroup`) : tout est recopié, copies remplacées libérées. `visible`, `opacity`, `zIndex`, `extent`,
+    résolutions et zooms min/max : la copie correspondante est mise à jour **en place** (pas de nouvelle couche ni de tuiles
+    redemandées, pas de clignotement). `title` et autres propriétés : rien.
+  - `usePrintPreview` renvoie une `phase` : `loading` (pas encore dessiné, ou la carte n'a encore aucune couche), `ready`
+    (dessiné avec au moins une couche visible), `empty` (couches toutes masquées : « Aucune couche n'est affichée sur la carte :
+    affichez-en une pour l'imprimer. »), `timeout` (rien de dessiné après `PRINT_RENDER_TIMEOUT_MS`, 20 s : une tuile ou les
+    capacités ne répondent pas ; « L'aperçu ne s'est pas chargé à temps… Fermez la fenêtre et réessayez plus tard. »). Hors
+    `ready`, export désactivé et message sur la feuille et dans la zone `role="status"`, seulement fenêtre ouverte. Choix pour le
+    délai : un **message** plutôt que réactiver l'export, car `renderMapCanvas` attend le même `rendercomplete` et finirait sur
+    la même erreur 20 s plus tard. Si la tuile répond ensuite, l'aperçu passe à `ready`.
+  - `ready` exige un `rendercomplete` pour une image dessinée **après** le dernier changement de couches : OpenLayers
+    l'émet dans un `setTimeout` après l'image ; le numéro de révision des couches relevé au `postrender` écarte un
+    `rendercomplete` périmé. Une mise à jour en place garde `ready` (l'export attend de toute façon le rendu suivant).
+  - `exportPrintMap` refuse aussi un aperçu sans couche visible (`layersShown`, `MapExportError`).
+  - Après correctif : 0 aperçu vide sur 12 ouvertures avec capacités retenues (2,5 à 3 s ; bouton désactivé et texte affiché
+    à 600 ms, aperçu dessiné ensuite) et 0 sur 20 sans retenue.
+- **Mise en page** : à partir de 62em (DSFR `lg`), formulaire sur deux colonnes (28rem, champs dans l'ordre, ligne par ligne :
+  « Mise en page » | « Dimensions », « Marge » | « Titre », cases | « Format d'export ») sans zone de défilement propre ; aperçu à la
+  hauteur de la ligne, au moins `clamp(20rem, 100dvh - 26rem, 40rem)`. Mesuré : rien de coupé ni de défilement à 1280 × 800 et
+  1440 × 900. Sous 62em : formulaire **puis** aperçu réduit (16rem, 24rem dès 48em), dans l'ordre du clavier (RGAA 12.8, comme
+  le guichet) ; la fenêtre défile en entier comme toute modale DSFR (375 × 667, 320 × 568).
