@@ -30,9 +30,7 @@ async function openPrint(page: Page): Promise<{ opener: Locator; dialog: Locator
   // Fin de la transition d'ouverture DSFR (opacité 1) : captures et axe sur la fenêtre opaque.
   await expect
     .poll(() =>
-      page.evaluate(
-        () => getComputedStyle(document.getElementById('imprimer-la-carte')!).opacity,
-      ),
+      page.evaluate(() => getComputedStyle(document.getElementById('imprimer-la-carte')!).opacity),
     )
     .toBe('1');
   return { opener, dialog };
