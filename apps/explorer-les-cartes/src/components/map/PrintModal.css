@@ -1,0 +1,168 @@
+/*
+ * « Imprimer une carte » dialog (PrintModal), layout of guichet-collaboratif's export-map-modal.css: the form
+ * on the left, the page preview on the right (from the DSFR lg breakpoint; below it, the form then a reduced
+ * preview, in the keyboard order, and the dialog scrolls as a whole, like any DSFR modal). DSFR components and tokens everywhere else; the paper, its
+ * title band and its scale line keep fixed colours on purpose: they show the printed page, which is white
+ * whatever the display theme.
+ */
+
+.print-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.print-modal__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.print-modal__form .fr-select-group,
+.print-modal__form .fr-input-group,
+.print-modal__form .fr-fieldset,
+.print-modal__form .fr-segmented {
+  margin-bottom: 0.5rem;
+}
+
+.print-modal__alert {
+  margin-bottom: 1rem;
+}
+
+.print-modal__form .fr-fieldset__element {
+  margin-bottom: 0.25rem;
+}
+
+/* Small screens: a reduced preview under the form (the whole dialog scrolls). */
+.print-modal__preview {
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16rem;
+  min-width: 0;
+  padding: 1rem;
+  background: var(--background-alt-grey);
+}
+
+/* Largest page of the paper's proportions that fits the preview box. */
+.print-modal__paper {
+  container-type: inline-size;
+  position: relative;
+  width: min(100cqw, 100cqh * var(--print-paper-ratio));
+  background: rgb(255, 255, 255);
+  box-shadow:
+    0 0 0 1px var(--border-default-grey),
+    var(--raised-shadow);
+}
+
+.print-modal__page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* Sizes relative to the paper width (cqw of the paper): the preview band is the printed one. */
+.print-modal__title {
+  flex: 0 0 auto;
+  height: calc(var(--print-title-height-mm) / var(--print-paper-width-mm) * 100cqw);
+  overflow: hidden;
+  border-bottom: 1px solid rgb(0, 0, 0);
+  color: rgb(22, 22, 22);
+  font-size: calc(var(--print-title-font-mm) / var(--print-paper-width-mm) * 100cqw);
+  font-weight: 700;
+  line-height: calc(var(--print-title-height-mm) / var(--print-paper-width-mm) * 100cqw);
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Shown on the paper while the preview cannot be exported (loading, no layer shown, not loaded in time);
+ * on a background, as it can lie over a partly drawn map.
+ */
+.print-modal__loading {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 0.5rem;
+  right: 0.5rem;
+  padding: 0.5rem;
+  background: var(--background-default-grey);
+  color: var(--text-mention-grey);
+  text-align: center;
+  transform: translateY(-50%);
+}
+
+.print-modal__map {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.print-modal__map:focus-visible {
+  outline: 2px solid var(--border-active-blue-france);
+  outline-offset: 2px;
+}
+
+.print-modal__map .print-preview-scale-line {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  padding: 0.125rem;
+  border-radius: 0.25rem;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.print-modal__map .print-preview-scale-line-inner {
+  margin: 0.0625rem;
+  border: 1px solid rgb(17, 17, 17);
+  border-top: none;
+  color: rgb(17, 17, 17);
+  font-family: Arial, sans-serif;
+  font-size: 0.625rem;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  will-change: contents, width;
+}
+
+/* From the DSFR md breakpoint: a wider dialog (guichet: 74rem). */
+@media (min-width: 48em) {
+  .print-modal .fr-grid-row > div {
+    flex: 0 0 min(88vw, 74rem);
+    width: min(88vw, 74rem);
+    max-width: min(88vw, 74rem);
+  }
+
+  .print-modal__preview {
+    height: 24rem;
+  }
+}
+
+/*
+ * From the DSFR lg breakpoint: form and preview side by side. The form is laid out on two columns (row by
+ * row, in the order of the fields) so that it fits without its own scroll area at 1280 x 800; the preview
+ * takes the height of the row, at least what the viewport leaves under the DSFR modal chrome (about 26rem).
+ */
+@media (min-width: 62em) {
+  .print-modal__body {
+    flex-direction: row;
+    min-height: clamp(20rem, calc(100dvh - 26rem), 40rem);
+  }
+
+  .print-modal__form {
+    display: grid;
+    flex: 0 0 28rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    column-gap: 1rem;
+    row-gap: 0.25rem;
+  }
+
+  .print-modal__preview {
+    flex: 1 1 auto;
+    height: auto;
+  }
+}

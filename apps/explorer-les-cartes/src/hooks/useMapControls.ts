@@ -16,8 +16,8 @@ import { ensurePositionContainers } from '../map/positionContainers';
 /**
  * Map tools available immediately: geopf-extensions full screen then zoom, stacked bottom right (M16, as
  * on cartes.gouv.fr), OL scale line at their left (MapView.css). The zoom appends itself to its container,
- * after the full screen: below it. No attribution control since v1.1 (brief): the sources stay on the
- * layer sources for the print sheet (exportMap.mapSources).
+ * after the full screen: below it. No attribution control since v1.1 (brief): the attributions stay on
+ * the layer sources.
  */
 export function createMapControls(): Control[] {
   return [

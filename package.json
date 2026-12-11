@@ -32,11 +32,11 @@
     "format:docs:check": "prettier --check --ignore-path /dev/null 'doc/**/*.md' '*.md'"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
-    "@types/bun": "^1.4.3",
-    "prettier": "^3.9.10",
-    "typescript": "^5.9.3"
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/bun": "^1.4.5",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2"
   },
   "engines": {
     "bun": ">=1.4",

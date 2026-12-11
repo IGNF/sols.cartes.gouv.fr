@@ -14,8 +14,11 @@ const BRAND_DIR = dirname(require.resolve('@sols/brand/brand.json'));
 const CACHE_DIR = join(import.meta.dirname, 'node_modules', '.cache', 'sols-accueil');
 
 /** DSFR utility icons used by the site; only their rules and SVGs are published (/dsfr/icons.css). */
-/** DSFR utility icons of the home page (frieze, data cards, agenda). */
+/** DSFR utility icons of the home page (hero buttons, frieze, data cards, agenda). */
 const HOME_ICONS = [
+  accueil.heroMap.lockIcon,
+  accueil.calloutIcon,
+  ...accueil.actions.map((action) => action.icon).filter(Boolean),
   accueil.frieze.without.icon,
   accueil.frieze.with.icon,
   accueil.frieze.arrow,
@@ -115,6 +118,7 @@ export default function (eleventyConfig) {
   eleventyConfig.addPassthroughCopy(dsfrPassthrough());
   eleventyConfig.addPassthroughCopy({ 'src/css': 'css' });
   eleventyConfig.addPassthroughCopy({ 'src/js': 'js' });
+  eleventyConfig.addPassthroughCopy({ 'src/img': site.assets.img.slice(1) });
   eleventyConfig.addPassthroughCopy({ [join(CACHE_DIR, 'icons.css')]: `${DSFR_OUTPUT}/icons.css` });
   // Brand images are published unchanged from packages/brand/assets/.
   eleventyConfig.addPassthroughCopy({ [join(BRAND_DIR, 'assets')]: site.assets.brand.slice(1) });
@@ -186,10 +190,11 @@ export default function (eleventyConfig) {
     if (!/<meta name="description" content="[^"\s][^"]*">/.test(content))
       missing.push('meta description');
     // A rerouting page is canonicalised to its target (absolute for a page moved to another site),
-    // every other page to itself.
+    // a noindex page (404) has none, every other page is canonicalised to itself.
     const target = content.match(REFRESH)?.[1] ?? this.page.url;
     const canonical = /^https?:\/\//.test(target) ? target : `${site.url}${target}`;
-    if (!content.includes(`<link rel="canonical" href="${canonical}">`)) {
+    const noindex = content.includes('<meta name="robots" content="noindex">');
+    if (!noindex && !content.includes(`<link rel="canonical" href="${canonical}">`)) {
       missing.push('canonical');
     }
     if (missing.length > 0) {

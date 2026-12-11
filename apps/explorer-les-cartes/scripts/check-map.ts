@@ -12,8 +12,8 @@
  * M6: a canvas on 20 fresh loads (D-carto-1) and the side panel closed by default at 375 px.
  * M7: header v1 (brand), compact footer, map width and no page scroll, controls in both themes.
  * M8: the geopf-extensions tool set (every button named and operable, a distance measured, a WMS import of
- * GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2, feature info on a sols layer, legends), the print sheet
- * with the same layers, the print dialog (PNG download, print sheet); mobile tools through « Afficher tous les outils ».
+ * GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2, feature info on a sols layer, legends), the print dialog (guichet's
+ * export modal: preview, PNG, JPEG and PDF downloads); mobile tools through « Afficher tous les outils ».
  * M11: axe at 375 px in the dark theme with the page idle (pointer off the header) and with the pointer on the
  * header brand block (no DSFR « Menu » button since the compact header, QUESTIONS M-5).
  * M13: the expandable footer (« Haut de page » expands it, the page scrolls, the map keeps ≥ 70 % of the
@@ -33,10 +33,15 @@
  * M19: search engine of cartes.gouv.fr (SearchEngineAdvanced): « Me géolocaliser » first in the « Avancée » panel,
  * right under the bar, reached with the keyboard, on top and covering no map button, geolocation marker
  * (320 to 1280 px, axe with the panel open); scale line with the opaque background and colours of cartes.gouv.fr.
- * M21: the collapsed footer is one 60 px line from 1024 to 1440 px (all links and the toggle on it, named),
+ * M21: the collapsed footer is one 60 px line (40 px since M23) from 1024 to 1440 px (all links and the toggle on it, named),
  * unchanged at 320/375/768 px and expanded.
  * M22: below 36em the search bar takes the map width with « Avancée » labelled, the top button columns start
  * under it (as guichet-collaboratif and cartes.gouv.fr); suggestions, catalogue, full-screen tool panels, axe.
+ * M23: the collapsed footer is a 40 px bar from 992 to 1920 px (guichet-collaboratif), links from the left edge, the
+ * toggle an icon at the right edge; « Fermer » at the very same place once expanded (320 to 1920 px); no logo border.
+ * M25 (replaces M24): no focus ring and no forced focus on landing; wheel zoom, + and the arrows act without a first
+ * click; keys typed in the search field, its suggestions and the « Services » menu leave the map still; a click focuses
+ * the map without a ring, Tab shows the DSFR ring; the map keeps its height while the skip links are shown.
  * Exits 1 on failure.
  */
 import AxeBuilder from '@axe-core/playwright';
@@ -50,6 +55,7 @@ import {
   PRINT_LABELS,
   THUMBNAIL_LOAD_TIMEOUT_MS,
 } from '../src/config/map';
+import { MAIN_CONTENT_ID } from '../src/config/landmarks';
 import { GPF_ENDPOINTS, gpfThumbnailUrl } from '../src/config/urls';
 import { SOLS_DATASETS } from '../src/data/solsLayers';
 
@@ -547,7 +553,7 @@ for (const width of [1024, 1100, 1199, 1280, 1440]) {
   );
   check(layout.scroll <= 1, `${width}px : la page ne défile pas (carte jusqu’au pied de page)`);
   check(
-    layout.footer <= 64 && Math.abs(layout.footerTop - layout.mapBottom) <= 1,
+    layout.footer <= 40.5 && Math.abs(layout.footerTop - layout.mapBottom) <= 1,
     `${width}px : pied de page compact (${Math.round(layout.footer)} px) collé à la carte`,
   );
   await page.close();
@@ -717,15 +723,6 @@ const TOOL_BUTTONS = [
   });
   const page = await context.newPage();
   const consoleReport = watchConsole(page);
-  let prints = 0;
-  await page.exposeFunction('reportPrint', () => {
-    prints += 1;
-  });
-  await page.addInitScript(() => {
-    window.print = () => {
-      (window as unknown as { reportPrint: () => void }).reportPrint();
-    };
-  });
   await page.goto(url, { waitUntil: 'load' });
   const toolsLoaded = await page
     .locator('[id^="GPcontrolList-"]')
@@ -811,22 +808,35 @@ const TOOL_BUTTONS = [
     'légendes : bouton de dépliage nommé',
   );
   await page.getByRole('button', { name: 'Légende', exact: true }).click();
-  // Print: PNG download and the print sheet.
+  // Print (guichet's export modal): the preview map is drawn, then one download per format.
   await page.getByRole('button', { name: PRINT_LABELS.button, exact: true }).click();
-  await page.waitForTimeout(400);
-  const download = page.waitForEvent('download', { timeout: 20_000 }).catch(() => null);
-  await page.getByRole('button', { name: PRINT_LABELS.download }).click();
-  const file = await download;
-  check(
-    file?.suggestedFilename() === 'carte-des-sols.png',
-    'impression : téléchargement PNG de la carte',
-  );
-  await page.getByRole('button', { name: PRINT_LABELS.print }).click();
-  await page.waitForTimeout(1500);
-  check(
-    prints === 1 && (await page.locator('.map-print-sheet img').count()) === 1,
-    'impression : la feuille d’impression (titre, image, sources) est produite et window.print appelé',
-  );
+  const previewDrawn = await page
+    .locator('.print-modal__map canvas')
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  check(previewDrawn, 'impression : l’aperçu de la carte est dessiné dans la fenêtre');
+  const formats = page.getByRole('combobox', { name: PRINT_LABELS.exportFormat });
+  for (const [format, extension] of [
+    ['PNG', 'png'],
+    ['JPEG', 'jpeg'],
+    ['PDF', 'pdf'],
+  ] as const) {
+    await formats.selectOption(format);
+    const download = page.waitForEvent('download', { timeout: 30_000 }).catch(() => null);
+    await page.getByRole('button', { name: PRINT_LABELS.validate }).click();
+    const file = await download;
+    check(
+      file?.suggestedFilename() === `carte-des-sols.${extension}`,
+      `impression : téléchargement ${format} de la carte (${file?.suggestedFilename() ?? 'aucun'})`,
+    );
+    await page
+      .locator('.print-modal__status')
+      .getByText(PRINT_LABELS.success)
+      .waitFor({ timeout: 10_000 })
+      .catch(() => {});
+  }
   await page.keyboard.press('Escape');
   const { messages, notes } = consoleReport();
   check(messages.length === 0, `outils : console vide${notes} ${messages.join(' | ')}`);
@@ -2328,75 +2338,95 @@ for (const target of [
   await context.close();
 }
 
-// M21: the collapsed footer stays one line from 1024 px, as on cartes.gouv.fr (one bar, toggle icon only in
-// 62–75em): footer at most 60 px, the six bottom items and the toggle on that line, inside the viewport, toggle
-// named « Haut de page » (title too). Below 62em and from 75em the toggle shows its label; expanded, it shows
-// « Fermer » and the links get the DSFR spacing back (0.75rem). Every bottom item stays in the accessibility tree.
+// M21, M23: the collapsed footer is one 40 px bar from 992 px, as guichet-collaboratif (`app-footer.css`:
+// `.app-footer-main { height: 2.5rem }`, container without max-width): the six bottom items on that line from the
+// left edge of the container, inside the viewport; the toggle at the right edge, icon only (no text, name and title
+// « Haut de page »). Expanded, « Fermer » (text, icon) sits at the same place (same right edge, same offset from the
+// top of the bar) at every width, the links keep the DSFR spacing (0.75rem) and the partner logos have no border.
+// Below 992 px the links wrap, the toggle stays on the right of the first line. Every bottom item stays named.
 /** Toggle labels (`FOOTER_LABELS` in src/config/site.ts, which imports images the script cannot load). */
 const FOOTER_LABELS = { expand: 'Haut de page', collapse: 'Fermer' } as const;
-for (const width of [320, 375, 768, 1024, 1100, 1199, 1280, 1440]) {
+for (const width of [320, 375, 768, 992, 1024, 1100, 1199, 1280, 1440, 1920]) {
   const context = await browser.newContext({ viewport: { width, height: 800 } });
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'load' });
   const footer = page.getByRole('contentinfo');
   const toggle = footer.getByRole('button', { name: FOOTER_LABELS.expand, exact: true });
   await toggle.waitFor();
-  const bar = await page.evaluate(() => {
-    const element = document.querySelector('footer.compact-footer');
-    const box = element?.getBoundingClientRect();
-    const items = Array.from(document.querySelectorAll('footer .fr-footer__bottom-item'));
-    const button = document.querySelector<HTMLElement>('footer .compact-footer__toggle');
-    if (!box || !button) return null;
-    const rows = new Set(items.map((item) => Math.round(item.getBoundingClientRect().top / 4)));
-    const toggleBox = button.getBoundingClientRect();
-    return {
-      height: Math.round(box.height),
-      items: items.length,
-      rows: rows.size,
-      inside: items.every((item) => {
-        const b = item.getBoundingClientRect();
-        return b.left >= 0 && b.right <= window.innerWidth && b.bottom <= box.bottom + 1;
-      }),
-      toggleInBar: toggleBox.top >= box.top && toggleBox.bottom <= box.bottom,
-      toggleRight: Math.round(toggleBox.right),
-      labelShown: parseFloat(getComputedStyle(button).fontSize) > 0,
-      title: button.title,
-      scroll: document.documentElement.scrollWidth > window.innerWidth,
-    };
-  });
+  const measure = () =>
+    page.evaluate(() => {
+      const element = document.querySelector('footer.compact-footer');
+      const box = element?.getBoundingClientRect();
+      const bottom = document.querySelector('footer .fr-footer__bottom')?.getBoundingClientRect();
+      const items = Array.from(document.querySelectorAll('footer .fr-footer__bottom-item'));
+      const button = document.querySelector<HTMLElement>('footer .compact-footer__toggle');
+      if (!box || !bottom || !button) return null;
+      const rows = new Set(items.map((item) => Math.round(item.getBoundingClientRect().top / 4)));
+      const toggleBox = button.getBoundingClientRect();
+      const container = document.querySelector('footer > .fr-container')?.getBoundingClientRect();
+      return {
+        height: Math.round(box.height),
+        items: items.length,
+        rows: rows.size,
+        inside: items.every((item) => {
+          const b = item.getBoundingClientRect();
+          return b.left >= 0 && b.right <= window.innerWidth && b.bottom <= box.bottom + 1;
+        }),
+        left: Math.round(items[0]?.getBoundingClientRect().left ?? -1),
+        containerWidth: Math.round(container?.width ?? 0),
+        toggleRight: Math.round(toggleBox.right),
+        toggleRightGap: Math.round(window.innerWidth - toggleBox.right),
+        toggleTop: Math.round(toggleBox.top - bottom.top),
+        toggleWidth: Math.round(toggleBox.width),
+        toggleHeight: Math.round(toggleBox.height),
+        text: button.textContent?.trim() ?? '',
+        title: button.title,
+        icon: button.classList.contains('fr-icon-arrow-up-s-line'),
+        scroll: document.documentElement.scrollWidth > window.innerWidth,
+        logoBorders: Array.from(
+          document.querySelectorAll('footer .fr-footer__partners img'),
+        ).filter((image) => getComputedStyle(image).boxShadow !== 'none').length,
+      };
+    });
+  const bar = await measure();
   const named =
     (await footer.getByRole('link').count()) === brand.footer.bottomLinks.length &&
     (await footer.getByRole('button', { name: /paramètres d.affichage/i }).count()) === 1;
-  const iconOnly = width >= 992 && width < 1200;
   check(
     bar !== null &&
       named &&
       bar.items === brand.footer.bottomLinks.length + 1 &&
       bar.title === FOOTER_LABELS.expand &&
-      bar.labelShown === !iconOnly &&
+      bar.text === '' &&
+      bar.icon &&
+      bar.toggleWidth >= 24 &&
+      bar.toggleHeight >= 24 &&
+      bar.containerWidth === width &&
+      bar.toggleRightGap === bar.left &&
+      bar.toggleTop === 4 &&
       !bar.scroll &&
-      (width < 1024 || (bar.height <= 60 && bar.rows === 1 && bar.inside && bar.toggleInBar)),
-    `M21 ${width}px : pied de page replié ${width >= 1024 ? 'sur une ligne (≤ 60 px)' : 'inchangé'}, ${bar?.items ?? 0} entrées nommées, « ${FOOTER_LABELS.expand} » ${iconOnly ? 'en icône (nom et title gardés)' : 'avec son libellé'} (${JSON.stringify(bar)})`,
+      (width < 992 || (bar.height === 40 && bar.rows === 1 && bar.inside)),
+    `M23 ${width}px : pied de page replié ${width >= 992 ? 'sur une barre de 40 px' : 'sur plusieurs lignes'}, ${bar?.items ?? 0} entrées nommées depuis la gauche, « ${FOOTER_LABELS.expand} » en icône seule à droite (nom et title) (${JSON.stringify(bar)})`,
   );
-  if (width === 768 || width === 1024 || width === 1280) {
-    await toggle.click();
-    const closer = footer.getByRole('button', { name: FOOTER_LABELS.collapse, exact: true });
-    await closer.waitFor();
-    const open = await page.evaluate(() => {
-      const button = document.querySelector<HTMLElement>('footer .compact-footer__toggle');
-      const second = document.querySelectorAll('footer .fr-footer__bottom-item')[1];
-      return {
-        labelShown: button ? parseFloat(getComputedStyle(button).fontSize) > 0 : false,
-        spacing: second ? getComputedStyle(second).marginLeft : '',
-        body: document.querySelector('footer .fr-footer__body')?.checkVisibility() ?? false,
-      };
-    });
-    await closer.click();
-    check(
-      open.labelShown && open.spacing === '12px' && open.body,
-      `M21 ${width}px : pied de page déplié inchangé (« ${FOOTER_LABELS.collapse} » avec son libellé, espacement DSFR 0,75rem) (${JSON.stringify(open)})`,
-    );
-  }
+  await toggle.click();
+  const closer = footer.getByRole('button', { name: FOOTER_LABELS.collapse, exact: true });
+  await closer.waitFor();
+  const open = await measure();
+  const spacing = await page.evaluate(() => {
+    const second = document.querySelectorAll('footer .fr-footer__bottom-item')[1];
+    return second ? getComputedStyle(second).marginLeft : '';
+  });
+  await closer.click();
+  check(
+    open !== null &&
+      bar !== null &&
+      open.text === FOOTER_LABELS.collapse &&
+      open.toggleRight === bar.toggleRight &&
+      open.toggleTop === bar.toggleTop &&
+      open.logoBorders === 0 &&
+      (width < 768 || spacing === '12px'),
+    `M23 ${width}px : déplié, « ${FOOTER_LABELS.collapse} » à la place de la flèche (bord droit ${open?.toggleRight} / ${bar?.toggleRight}, haut ${open?.toggleTop} / ${bar?.toggleTop}), logos sans bordure, espacement ${spacing}`,
+  );
   await context.close();
 }
 
@@ -2583,6 +2613,186 @@ for (const [width, height, scheme, full] of [
   check(
     report.messages.length === 0,
     `M22 ${width}×${height} ${scheme} : console vide${report.notes}${report.messages.length ? ` : ${report.messages.join(' | ')}` : ''}`,
+  );
+  await context.close();
+}
+
+// M25 (owner's feedback on M24): no focus ring on landing; the map reacts without a first click, as on cartes.gouv.fr
+// (wheel zoom without the focus, arrows and + / - with nothing focused), while keys typed in the search field, its
+// suggestions and the header menus stay theirs. The keyboard ring when the map is reached with Tab, and the M24 skip
+// links fix (the map keeps its height while they are shown), still hold.
+for (const scheme of ['light', 'dark'] as const) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    colorScheme: scheme,
+  });
+  const page = await context.newPage();
+  const consoleReport = watchConsole(page);
+  let pendingTiles = 0;
+  page.on('request', (r) => {
+    if (/REQUEST=GetTile/i.test(r.url())) pendingTiles += 1;
+  });
+  const settle = (r: import('playwright').Request) => {
+    if (/REQUEST=GetTile/i.test(r.url())) pendingTiles -= 1;
+  };
+  page.on('requestfinished', settle);
+  page.on('requestfailed', settle);
+  const tilesIdle = async () => {
+    for (let quiet = 0, i = 0; quiet < 4 && i < 100; i += 1) {
+      await page.waitForTimeout(250);
+      quiet = pendingTiles === 0 ? quiet + 1 : 0;
+    }
+  };
+  await page.goto(url, { waitUntil: 'load' });
+  await page.waitForResponse((r) => /REQUEST=GetTile/i.test(r.url()) && r.status() === 200, {
+    timeout: 30_000,
+  });
+  await page.locator('[id^="GPcontrolList-"]').waitFor({ timeout: 30_000 });
+  await tilesIdle();
+  const landing = await page.evaluate(() => {
+    const map = document.querySelector('.map-view') as HTMLElement;
+    const ring = getComputedStyle(map, '::after');
+    return {
+      active: document.activeElement === document.body ? 'body' : document.activeElement?.className,
+      mapFocusVisible: map.matches(':focus-visible'),
+      ring: `${ring.content} ${ring.outlineStyle}`,
+      scrollY: window.scrollY,
+    };
+  });
+  check(
+    landing.active === 'body' &&
+      !landing.mapFocusVisible &&
+      landing.ring === 'none none' &&
+      landing.scrollY === 0,
+    `M25 1280 ${scheme} : au chargement, focus non forcé et aucun anneau autour de la carte (${JSON.stringify(landing)})`,
+  );
+  // Zoom level read on the scale line (its distance halves at each zoom level); pan seen on a map area
+  // away from the controls, the search bar and its suggestions.
+  const scale = () =>
+    page.evaluate(
+      () => document.querySelector('[class*="scale-line-inner"]')?.textContent?.trim() ?? '',
+    );
+  const box = await page.locator('.map-view').boundingBox();
+  if (!box) throw new Error('M25 : carte absente');
+  const clip = {
+    x: box.x + box.width / 2 - 150,
+    y: box.y + box.height - 320,
+    width: 300,
+    height: 200,
+  };
+  const mapArea = async () => {
+    await page.waitForTimeout(400);
+    await tilesIdle();
+    return page.screenshot({ clip });
+  };
+  const atLoad = await scale();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -600);
+  await page.waitForTimeout(800);
+  const afterWheel = await scale();
+  check(
+    afterWheel !== '' && afterWheel !== atLoad,
+    `M25 1280 ${scheme} : la molette au-dessus de la carte zoome sans clic préalable (échelle ${atLoad} → ${afterWheel})`,
+  );
+  await page.keyboard.press('+');
+  await page.waitForTimeout(800);
+  const afterPlus = await scale();
+  check(
+    afterPlus !== afterWheel &&
+      (await page.evaluate(() => document.activeElement === document.body)),
+    `M25 1280 ${scheme} : « + » zoome sans clic préalable, focus non forcé (échelle ${afterWheel} → ${afterPlus})`,
+  );
+  const beforeArrow = await mapArea();
+  await page.keyboard.press('ArrowRight');
+  check(
+    !beforeArrow.equals(await mapArea()),
+    `M25 1280 ${scheme} : la flèche droite déplace la carte sans clic préalable`,
+  );
+  // Typing in the search field: '+', '-' and arrows edit the text and walk the suggestions, the map stays.
+  const input = page.getByRole('combobox', { name: CONTROL_LABELS.searchInput });
+  await input.click();
+  const beforeTyping = { scale: await scale(), area: await mapArea() };
+  await page.keyboard.type('Saint-Malo+-');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  const typed = await input.inputValue();
+  await page.waitForTimeout(1_500);
+  // In the suggestions, the arrows move the highlighted entry (and geopf writes it in the field).
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  const afterTyping = { scale: await scale(), area: await mapArea() };
+  check(
+    typed === 'Saint-Malo+-' &&
+      afterTyping.scale === beforeTyping.scale &&
+      beforeTyping.area.equals(afterTyping.area),
+    `M25 1280 ${scheme} : « + », « - » et flèches tapés dans la recherche et ses suggestions ne bougent pas la carte (champ « ${typed} », échelle ${beforeTyping.scale} → ${afterTyping.scale})`,
+  );
+  await page.keyboard.press('Escape');
+  await input.fill('');
+  // Header menu « Services »: its keys stay in the header.
+  const services = page
+    .locator('.fr-header__tools')
+    .getByRole('button', { name: brand.header.tools.services.label });
+  await services.focus();
+  await page.keyboard.press('Enter');
+  const beforeMenu = { scale: await scale(), area: await mapArea() };
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('+');
+  const afterMenu = { scale: await scale(), area: await mapArea() };
+  check(
+    afterMenu.scale === beforeMenu.scale && beforeMenu.area.equals(afterMenu.area),
+    `M25 1280 ${scheme} : flèches et « + » dans le menu « Services » de l’en-tête ne bougent pas la carte`,
+  );
+  await page.keyboard.press('Escape');
+  // A mouse click focuses the map without a ring; reached with the keyboard it shows the DSFR ring.
+  await page.mouse.click(clip.x + clip.width / 2, clip.y + clip.height / 2);
+  const clicked = await page.evaluate(() => {
+    const map = document.querySelector('.map-view') as HTMLElement;
+    return { focused: document.activeElement === map, focusVisible: map.matches(':focus-visible') };
+  });
+  check(
+    clicked.focused && !clicked.focusVisible,
+    `M25 1280 ${scheme} : un clic sur la carte lui donne le focus sans anneau (${JSON.stringify(clicked)})`,
+  );
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  const tabbed = await page.evaluate(() => {
+    const map = document.querySelector('.map-view') as HTMLElement;
+    const ring = getComputedStyle(map, '::after');
+    return {
+      focused: document.activeElement === map,
+      ring: `${ring.content} ${ring.outlineStyle} ${ring.outlineWidth} ${ring.outlineOffset}`,
+    };
+  });
+  check(
+    tabbed.focused && tabbed.ring === '"" solid 2px -2px',
+    `M25 1280 ${scheme} : atteinte au clavier, la carte montre l’anneau DSFR à l’intérieur (${JSON.stringify(tabbed)})`,
+  );
+  // M24 fix kept: shown skip links (`position: relative` in DSFR) no longer collapse the map.
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('.map-view canvas').first().waitFor({ state: 'attached', timeout: 30_000 });
+  await page.keyboard.press('Tab');
+  const skipLink = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+  const heightWithSkipLinks = await page.evaluate(
+    () => document.querySelector('.map-view')?.getBoundingClientRect().height ?? 0,
+  );
+  check(
+    skipLink === 'Contenu' && heightWithSkipLinks >= 600,
+    `M25 1280 ${scheme} : premier Tab sur « ${skipLink} », la carte garde sa hauteur (${Math.round(heightWithSkipLinks)} px)`,
+  );
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(200);
+  const contentFocused = await page.evaluate(() => document.activeElement?.id ?? null);
+  check(
+    contentFocused === MAIN_CONTENT_ID,
+    `M25 1280 ${scheme} : le lien d’évitement « Contenu » mène au contenu (focus : ${contentFocused})`,
+  );
+  const report = consoleReport();
+  check(
+    report.messages.length === 0,
+    `M25 1280 ${scheme} : console vide${report.notes}${report.messages.length ? ` : ${report.messages.join(' | ')}` : ''}`,
   );
   await context.close();
 }

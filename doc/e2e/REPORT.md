@@ -11,6 +11,33 @@ Reste à faire :
 
 # Rapport e2e (T5, passe 5)
 
+## Passe 6 : fenêtre « Imprimer une carte » (PR #116, `b643a1a`)
+
+Date : 2026-12-10. Base : `origin/main` b643a1a, trois briques reconstruites, port 8161 (arrêté ensuite), `E2E_WORKERS=2`. Chromium seul : Firefox et WebKit ne sont pas installés pour Playwright (`~/.cache/ms-playwright` : chromium, chromium_headless_shell, ffmpeg) ; rien installé, **BLOCKED** pour ces deux navigateurs.
+
+Suite complète (avant la stabilisation de la capture) : **155 réussis, 23 ignorés, 2 échecs, 2 flaky**.
+- Échecs (`04-axe` et `05-captures`, home desktop) : sans lien avec l'impression, edito. axe `color-contrast` (serious, 3 nœuds, `.sols-map-mock__layer:nth-child(2)`, `doc/e2e/axe-home.json`) et `home-desktop.jpg` > 300 kB même à qualité 20 (382 kB). À corriger côté edito (maquette de carte de l'accueil, #108 / Figma evolution).
+- Flaky : capture de la fiche (catalogue, amont) ; viewport 320x568 de la nouvelle spécification (aperçu absent, voir D-carto-print-1).
+- Adapté : `06-carto-outils.spec.ts`, « Imprimer » ouvre la fenêtre, attend l'aperçu, clique « Imprimer la carte » et attend le PNG (l'ancien bouton « Télécharger en PNG » n'existe plus).
+
+Nouvelle spécification `08-impression.spec.ts` (projet desktop, viewports fixés dans le test) : 10 réussis (2 flaky au premier essai, passés au second, voir D-carto-print-1) :
+| # | Scénario | Statut |
+|---|---|---|
+| 8a | 1280x800, 1440x900, 375x667, 320x568 : pas de débordement horizontal (document, fenêtre, corps), bouton « Imprimer la carte » atteignable dans l'écran, axe sans violation dans `#imprimer-la-carte`, Échap ferme et rend le focus à « Imprimer », console propre | PASS |
+| 8b | Ordre de tabulation : mise en page, dimensions, marge, titre, cases titre/échelle, format, aperçu, export ; Maj+Tab reste dans la fenêtre ; « Fermer » rend le focus | PASS |
+| 8c | PNG, JPEG, PDF : téléchargement `carte-des-sols.<ext>`, fichier > 1 ko, signature correcte (PNG, JPEG, `%PDF`), « Export réussi » affiché, console propre | PASS |
+| 8d | Titre : saisie reflétée dans l'aperçu, « Désactiver le titre » désactive le champ et retire le bandeau ; « Désactiver l'échelle » retire l'échelle (`.print-preview-scale-line`) ; orientation et papier changent les proportions | PASS |
+| 8e | Firefox, WebKit | BLOCKED (navigateurs non installés) |
+
+Captures : `doc/e2e/impression-{1280x800,1440x900,375x667,320x568}.jpg`, axe : `doc/e2e/axe-impression-*.json` (tous vides). Les captures attendent la fin de la transition d'ouverture (opacité 1), sinon la fenêtre est semi-transparente.
+
+`check:map` (`bun run check:map http://localhost:8161/explorer-les-cartes/`, l'URL par défaut vise le port 8101) : **319 PASS, 1 FAIL**. Le bloc impression passe en entier (aperçu dessiné, PNG, JPEG, PDF `carte-des-sols.*`). Le FAIL : « catalogue : 7 données nommées, avec vignette, lien de la fiche et étiquette producteur » (0 trouvé, `undefined`), alors que les contrôles suivants du même catalogue (producteur, recherche « Info&Sols » = 7) passent : lecture trop précoce ou amont, hors impression.
+
+### Défauts de la fenêtre d'impression (carto, à corriger côté produit)
+
+- **D-carto-print-1 (modérée, intermittent)** : l'aperçu reste vide (aucun `<canvas>`, `.ol-layers` vide, seuls le bandeau de titre et l'échelle sont dessinés) alors que le bouton « Imprimer la carte » est actif. Desktop 1280x900, chargement frais de `/explorer-les-cartes/`, clic sur « Imprimer » : 2 chargements sur 12 puis 1 sur 2 ; reste vide après 10 s et après la touche `+` dans l'aperçu. Attendu : aperçu de la carte toujours dessiné (ou bouton désactivé). Capture : l'échec du test `06` (`test-results/.../test-failed-1.png`, non versionné) montre une page blanche avec titre et échelle. Impact probable : export d'une page sans carte (non vérifié).
+- **D-carto-print-2 (mineure, UX)** : sur 375x667 et 320x568 l'aperçu n'est pas visible sans faire défiler longuement le formulaire (le formulaire passe avant l'aperçu), et à 1280x800 le formulaire est coupé par la zone de défilement (case « Désactiver l'échelle » à demi visible, format d'export caché). Fonctionnel (défilement, bouton d'export toujours visible), mais sans indice de défilement. Captures : `doc/e2e/impression-320x568.jpg`, `impression-375x667.jpg`, `impression-1280x800.jpg`.
+
 ## Passe 5, mise à jour après M19 (#99)
 
 Base : `origin/main` fusionné (M19 inclus), suite complète sur le port 8353 (arrêté ensuite) : **147 réussis, 11 ignorés, 0 échec, 0 flaky**. Adaptations : test de l'échelle renommé (fond opaque ; gris `--text-default-grey` / `--text-mention-grey` en clair, bleu action en sombre ; attente de la transition de couleur DSFR) ; nouveau test « Avancée » (nom « Recherche avancée ») : pas de bouton `GPshowGeolocate`, panneau sous la barre, « Me géolocaliser » premier contrôle et focalisé au clavier, puis « Coordonnées », dans l'écran, desktop et mobile. Le retour à deux lignes du pied de page carto entre 1024 et 1199 px n'est pas couvert par un test de la suite : rien à signaler.

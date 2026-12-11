@@ -141,11 +141,16 @@ test.describe('Carto : outils geopf, impression', () => {
     await expect(page.getByRole('button', { name: 'Partager' })).toHaveCount(0);
   });
 
-  test('Imprimer (bouton de la carte) télécharge un PNG', async ({ page }) => {
+  test('Imprimer (bouton de la carte) ouvre la fenêtre et télécharge un PNG', async ({ page }) => {
     await openMap(page);
     await page.getByRole('button', { name: 'Imprimer', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Imprimer une carte' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('.print-modal__map canvas').first()).toBeAttached({
+      timeout: 20_000,
+    });
     const download = page.waitForEvent('download', { timeout: 30_000 });
-    await page.getByRole('button', { name: 'Télécharger en PNG' }).click();
+    await dialog.getByRole('button', { name: 'Imprimer la carte' }).click();
     const file = await download;
     expect(file.suggestedFilename()).toMatch(/\.png$/);
   });
