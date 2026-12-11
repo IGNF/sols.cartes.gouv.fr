@@ -1,4 +1,40 @@
-# Rapport e2e (T5, passe 5)
+# Rapport e2e (T7, passe 7)
+
+## Passe 7 (T7, passe finale)
+
+Date : 2026-12-11. Base : `origin/main` fusionné (3fbcb81, #108 à #119) dans `test/T7-e2e-final-pass`, trois briques reconstruites, `preview:all` sur le port 8412 (arrêté ensuite par son PID), `E2E_WORKERS=2`. Chromium seul : Firefox et WebKit ne sont pas installés pour Playwright, rien installé, **BLOCKED** pour ces deux navigateurs.
+
+Suite complète (projets desktop et mobile, 204 tests) : **168 réussis, 34 ignorés, 2 échecs, 0 flaky**. Les 34 ignorés sont les tests desktop seul sur le projet mobile (axe, impression, viewports fixés dans le test, dont les 11 de la nouvelle spécification).
+
+Échecs, inchangés depuis la passe 6 (edito, hors carto) :
+- `04-axe` home desktop : `color-contrast` (serious, 3 nœuds, `.sols-map-mock__layer:nth-child(2)`, `doc/e2e/axe-home.json`) ;
+- `05-captures` home desktop : `home-desktop.jpg` pèse 382 kB (> 300 kB, y compris qualité 20).
+Ils restent en échec, sans affaiblissement d'assertion.
+
+`check:map` (`bun run check:map http://localhost:8412/explorer-les-cartes/`, à lancer depuis `apps/explorer-les-cartes`, le script n'existe pas à la racine) : **320 PASS, 0 FAIL**. Les 5 FAIL vus lors d'une première exécution venaient d'un délai d'attente de 118 s qui avait fermé le navigateur en cours de route, pas du produit : exécution complète refaite sans délai. Le FAIL du catalogue de la passe 6 ne se reproduit pas.
+
+### Nouvelle spécification `09-carto-mobile-pied.spec.ts` (projet desktop, viewports fixés dans le test)
+
+| # | Scénario | Statut |
+|---|---|---|
+| 9a | 375x667 et 320x568 : en-tête de 56 px au plus, carte juste dessous, hauteur `max(100dvh - 3.5rem, 20rem)`, canevas à la taille de la carte, console propre | PASS |
+| 9b | 375x667 et 320x568 : la page défile réellement (`scrollHeight` > `innerHeight`), pied de page hors écran au départ, `scrollTo` en bas : `scrollY` > 0, pied de page et bouton « Haut de page » à l'écran ; Tab, Tab jusqu'au lien d'évitement « Pied de page », Entrée : `#footer`, pied de page à l'écran | PASS |
+| 9c | 375x667 et 320x568 : barre de recherche pleine largeur et dans l'écran, libellé « Avancée » visible, colonnes gauche et droite sous la barre, « Annoter la carte » et « Afficher tous les outils » dans la carte, non recouverts (`elementFromPoint`) et cliquables (`aria-pressed` passe à `true`) | PASS |
+| 9d | 1000, 1100, 1280, 1440 px : pied de page replié de 40 px, bouton « Haut de page » en carré d'icône (≤ 32 px, sans texte, nom par `title`) au bord droit, corps et partenaires masqués, pas de défilement de page ni de débordement horizontal | PASS |
+| 9e | Clavier : « Haut de page » (`aria-expanded=false`, `aria-controls=footer`), Entrée déplie, « Fermer » garde le focus ; Espace replie, « Haut de page » reprend le focus, barre ≤ 41 px | PASS |
+
+### Points de la liste interrompue, état réel
+
+- Carte mobile (#103) : couverte par 9a, conforme (calc(100dvh - 3.5rem) toujours en vigueur sous 48em, `MapView.css`).
+- Pied de page atteignable par défilement et par le lien d'évitement : 9b, conforme.
+- Barre pleine largeur sous 36em en portrait : 9c, conforme à 375x667 et 320x568.
+- **Remplacés (obsolètes après M23, #112)** : « pied de page sur une ligne entre 1000 et 1440 px » et « Haut de page » en icône seule entre 62em et 75em. Le pied de page replié est désormais une barre de 40 px à toutes les largeurs, bouton en icône seule partout, nom accessible porté par `title`. Testés sous la forme actuelle en 9d et 9e. L'ancien test « Haut de page le déplie » de `03-carto.spec.ts` passe sans modification.
+
+### Défauts
+
+Aucun nouveau défaut produit trouvé sur carto (carte mobile, barre de recherche, pied de page). Défauts connus toujours ouverts : home axe `color-contrast` (serious) et `home-desktop.jpg` trop lourd (edito). D-carto-print-1 et D-carto-print-2 (passe 6) : l'aperçu vide ne s'est pas produit lors de cette exécution (`08` et `06` verts du premier coup), mais la cause n'a pas été corrigée ni investiguée : intermittent, à surveiller. Captures regénérées dans `doc/e2e/`, sauf `home-desktop.jpg` : la capture versionnée est la précédente (286 kB, celle de main), la nouvelle (382 kB) dépasse la limite du test et n'est pas committée.
+
+Note : un test précédent de la 9c cliquait « Annoter la carte » puis « Afficher tous les outils » sans recharger : le panneau d'annotation (plein écran sur mobile) recouvre la colonne de droite, la page est donc rechargée entre les deux (comportement voulu par geopf, pas un défaut).
 
 ## Passe 6 : fenêtre « Imprimer une carte » (PR #116, `b643a1a`)
 
