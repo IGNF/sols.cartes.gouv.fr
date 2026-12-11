@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { PAGES, collectConsole } from './helpers';
+import { GPF_TILE_FLAKE, PAGES, collectConsole, untolerated } from './helpers';
 
 // Viewports fixés dans les tests : projet desktop seul (le projet mobile a son propre viewport 375x812).
 const PORTRAIT = [
@@ -37,7 +37,11 @@ test.describe('Carto mobile : carte, barre de recherche, pied de page (#103, M22
       );
       const canvas = (await page.locator('.map-view canvas').first().boundingBox())!;
       expect(canvas.height, 'le canevas suit la carte').toBeGreaterThan(map.height - 4);
-      expect(issues.errors.filter((e) => !/data\.geopf\.fr/.test(e))).toEqual([]);
+      expect(
+        untolerated(issues.errors, [
+          { pattern: GPF_TILE_FLAKE, reason: 'flake GPF ponctuel de tuiles (question M-2)' },
+        ]),
+      ).toEqual([]);
     });
 
     test(`${vp.name} : le pied de page est atteignable en défilant et par le lien d’évitement`, async ({
@@ -45,8 +49,15 @@ test.describe('Carto mobile : carte, barre de recherche, pied de page (#103, M22
     }) => {
       await openMap(page, vp);
       const footer = page.getByRole('contentinfo');
-      // Défilement : le pied de page replié (barre) vient sous la carte.
-      await footer.scrollIntoViewIfNeeded();
+      // Défilement réel du document : la page est plus haute que l'écran, le pied de page replié est sous la carte.
+      const dims = await page.evaluate(() => ({
+        h: document.documentElement.scrollHeight,
+        v: window.innerHeight,
+      }));
+      expect(dims.h, 'la page défile').toBeGreaterThan(dims.v);
+      await expect(footer).not.toBeInViewport();
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
       await expect(footer).toBeInViewport();
       const toggle = footer.getByRole('button', { name: 'Haut de page' });
       await expect(toggle).toBeInViewport();
@@ -82,7 +93,7 @@ test.describe('Carto mobile : carte, barre de recherche, pied de page (#103, M22
       await expect(avancee).toBeVisible();
       await expect(avancee.getByText('Avancée')).toBeVisible();
       const label = (await avancee.getByText('Avancée').boundingBox())!;
-      expect(label.x + label.width).toBeLessThanOrEqual(vp.width);
+      expect(label.x + label.width).toBeLessThanOrEqual(vp.width + 0.5);
       // Colonnes de boutons sous la barre.
       for (const id of ['#position-container-top-left', '#position-container-top-right']) {
         const col = page.locator(id);

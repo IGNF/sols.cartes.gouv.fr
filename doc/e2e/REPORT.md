@@ -18,7 +18,7 @@ Ils restent en échec, sans affaiblissement d'assertion.
 | # | Scénario | Statut |
 |---|---|---|
 | 9a | 375x667 et 320x568 : en-tête de 56 px au plus, carte juste dessous, hauteur `max(100dvh - 3.5rem, 20rem)`, canevas à la taille de la carte, console propre | PASS |
-| 9b | 375x667 et 320x568 : pied de page replié atteignable en défilant (bouton « Haut de page » à l'écran) ; Tab, Tab jusqu'au lien d'évitement « Pied de page », Entrée : `#footer`, pied de page à l'écran | PASS |
+| 9b | 375x667 et 320x568 : la page défile réellement (`scrollHeight` > `innerHeight`), pied de page hors écran au départ, `scrollTo` en bas : `scrollY` > 0, pied de page et bouton « Haut de page » à l'écran ; Tab, Tab jusqu'au lien d'évitement « Pied de page », Entrée : `#footer`, pied de page à l'écran | PASS |
 | 9c | 375x667 et 320x568 : barre de recherche pleine largeur et dans l'écran, libellé « Avancée » visible, colonnes gauche et droite sous la barre, « Annoter la carte » et « Afficher tous les outils » dans la carte, non recouverts (`elementFromPoint`) et cliquables (`aria-pressed` passe à `true`) | PASS |
 | 9d | 1000, 1100, 1280, 1440 px : pied de page replié de 40 px, bouton « Haut de page » en carré d'icône (≤ 32 px, sans texte, nom par `title`) au bord droit, corps et partenaires masqués, pas de défilement de page ni de débordement horizontal | PASS |
 | 9e | Clavier : « Haut de page » (`aria-expanded=false`, `aria-controls=footer`), Entrée déplie, « Fermer » garde le focus ; Espace replie, « Haut de page » reprend le focus, barre ≤ 41 px | PASS |
@@ -32,7 +32,7 @@ Ils restent en échec, sans affaiblissement d'assertion.
 
 ### Défauts
 
-Aucun nouveau défaut produit trouvé sur carto (carte mobile, barre de recherche, pied de page). Défauts connus toujours ouverts : home axe `color-contrast` (serious) et `home-desktop.jpg` trop lourd (edito). D-carto-print-1 et D-carto-print-2 (passe 6) : l'aperçu vide ne s'est pas produit lors de cette exécution (`08` et `06` verts du premier coup), mais la cause n'a pas été corrigée ni investiguée : intermittent, à surveiller. Captures regénérées dans `doc/e2e/`.
+Aucun nouveau défaut produit trouvé sur carto (carte mobile, barre de recherche, pied de page). Défauts connus toujours ouverts : home axe `color-contrast` (serious) et `home-desktop.jpg` trop lourd (edito). D-carto-print-1 et D-carto-print-2 (passe 6) : l'aperçu vide ne s'est pas produit lors de cette exécution (`08` et `06` verts du premier coup), mais la cause n'a pas été corrigée ni investiguée : intermittent, à surveiller. Captures regénérées dans `doc/e2e/`, sauf `home-desktop.jpg` : la capture versionnée est la précédente (286 kB, celle de main), la nouvelle (382 kB) dépasse la limite du test et n'est pas committée.
 
 Note : un test précédent de la 9c cliquait « Annoter la carte » puis « Afficher tous les outils » sans recharger : le panneau d'annotation (plein écran sur mobile) recouvre la colonne de droite, la page est donc rechargée entre les deux (comportement voulu par geopf, pas un défaut).
 
